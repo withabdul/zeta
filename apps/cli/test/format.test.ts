@@ -11,6 +11,10 @@ describe("parseCommand", () => {
     expect(parseCommand("/mode coding-edit")).toEqual({ kind: "mode", mode: "coding-edit" });
     expect(parseCommand("/mode")).toEqual({ kind: "mode" });
     expect(parseCommand("/mode fast")).toEqual({ kind: "mode", error: "unknown mode: fast" });
+    expect(parseCommand("/model")).toEqual({ kind: "model" });
+    expect(parseCommand("/model opus")).toEqual({ kind: "model", model: "opus" });
+    expect(parseCommand("/effort")).toEqual({ kind: "effort" });
+    expect(parseCommand("/effort high")).toEqual({ kind: "effort", effort: "high" });
   });
 
   test("other commands", () => {

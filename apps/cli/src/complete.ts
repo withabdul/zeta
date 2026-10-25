@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { MODES } from "./format";
+import { paint } from "./theme";
 
 export interface Suggestion {
   /** Text that replaces the token. */
@@ -21,6 +22,8 @@ export interface Suggestions {
 
 export const COMMANDS: { name: string; args?: string; detail: string }[] = [
   { name: "mode", args: "[name]", detail: "show or set the mode" },
+  { name: "model", args: "[name]", detail: "select or set the model" },
+  { name: "effort", args: "[level]", detail: "show or set the effort of the model" },
   { name: "new", detail: "start a new session" },
   { name: "cost", detail: "show the session cost" },
   { name: "help", detail: "show the commands" },
@@ -28,10 +31,10 @@ export const COMMANDS: { name: string; args?: string; detail: string }[] = [
 ];
 
 export const HELP = [
-  "Commands:",
-  ...COMMANDS.map((c) => `  ${`/${c.name}${c.args ? ` ${c.args}` : ""}`.padEnd(14)}${c.detail}`),
-  `Modes: ${MODES.join(", ")}`,
-  "Type @ to attach a file, / for commands. Tab or Enter accepts a hint, Esc hides it.",
+  paint("Commands:", "section"),
+  ...COMMANDS.map((c) => `  ${paint(`/${c.name}${c.args ? ` ${c.args}` : ""}`.padEnd(14), "accent")}${c.detail}`),
+  `${paint("Modes:", "section")} ${MODES.join(", ")}`,
+  paint("Type @ to attach a file, / for commands. Tab or Enter accepts a hint, Esc hides it.", "muted"),
 ].join("\n");
 
 const MAX_ITEMS = 8;
@@ -90,16 +93,30 @@ export function fileItems(query: string, cwd: string): Suggestion[] {
     });
 }
 
-function modeItems(query: string): Suggestion[] {
-  return rank(MODES, (m) => m, query).map((m) => ({ value: m, label: m }));
+export interface ModelChoice {
+  value: string;
+  detail?: string;
+}
+
+/** Values for command arguments that are known only at run time. */
+export interface ArgChoices {
+  model?: ModelChoice[];
+  /** Levels of the current model, "default" first. */
+  effort?: string[];
+}
+
+function argItems(command: string, query: string, choices: ArgChoices): Suggestion[] {
+  if (command === "mode") return rank(MODES, (m) => m, query).map((m) => ({ value: m, label: m }));
+  if (command === "effort") return rank(choices.effort ?? [], (e) => e, query).map((e) => ({ value: e, label: e }));
+  return rank(choices.model ?? [], (m) => m.value, query).map((m) => ({ value: m.value, label: m.value, detail: m.detail }));
 }
 
 /** Suggestions for the buffer at the cursor, or undefined when there is nothing to show. */
-export function suggest(buffer: string, cursor: number, cwd: string): Suggestions | undefined {
-  const mode = /^\/mode\s+(\S*)$/.exec(buffer.slice(0, cursor));
-  if (mode) {
-    const items = modeItems(mode[1]!);
-    const start = cursor - mode[1]!.length;
+export function suggest(buffer: string, cursor: number, cwd: string, choices: ArgChoices = {}): Suggestions | undefined {
+  const arg = /^\/(mode|model|effort)\s+(\S*)$/.exec(buffer.slice(0, cursor));
+  if (arg) {
+    const items = argItems(arg[1]!, arg[2]!, choices);
+    const start = cursor - arg[2]!.length;
     return items.length ? { start, end: buffer.length, kind: "command", items } : undefined;
   }
   const token = activeToken(buffer, cursor);

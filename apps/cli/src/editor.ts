@@ -1,6 +1,7 @@
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline";
 import { applySuggestion, type Suggestions } from "./complete";
+import { paint, stripAnsi } from "./theme";
 
 // Line editor with a live suggestion list under the input. Raw stdin, no TUI library (RAM, 00).
 
@@ -56,6 +57,10 @@ export function reduce(s: EditorState, str: string | undefined, key: Key, sugges
     case "enter": {
       if (open) {
         const item = s.list!.items[s.sel]!;
+        // The full command is typed already ("/model"): run it without its argument.
+        if (s.list!.kind === "command" && item.partial && buffer.trim() === item.value.trim()) {
+          return { state: { ...s, list: undefined }, done: { kind: "submit", line: buffer } };
+        }
         const next = accept(s, suggest);
         // A command without arguments runs at once, like a menu.
         if (s.list!.kind === "command" && !item.partial && next.buffer.trim().startsWith("/")) {
@@ -115,7 +120,6 @@ export function reduce(s: EditorState, str: string | undefined, key: Key, sugges
 }
 
 const ESC = "\x1b[";
-const stripAnsi = (t: string) => t.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 
 export function listLines(s: EditorState, columns: number): string[] {
   if (!s.list) return [];
@@ -125,7 +129,7 @@ export function listLines(s: EditorState, columns: number): string[] {
     const plain = `${mark}${item.label}${item.detail ? `  ${item.detail}` : ""}`.slice(0, width);
     const label = plain.slice(0, mark.length + item.label.length);
     const detail = plain.slice(label.length);
-    return i === s.sel ? `${ESC}36m${label}${ESC}0m${ESC}2m${detail}${ESC}0m` : `${label}${ESC}2m${detail}${ESC}0m`;
+    return `${paint(label, i === s.sel ? "selDim" : undefined)}${paint(detail, "muted")}`;
   });
 }
 

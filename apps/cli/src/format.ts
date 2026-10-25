@@ -6,6 +6,8 @@ export const MODES: Mode[] = ["chat", "assistant-task", "coding-discovery", "cod
 export type Command =
   | { kind: "prompt"; text: string }
   | { kind: "mode"; mode?: Mode; error?: string }
+  | { kind: "model"; model?: string }
+  | { kind: "effort"; effort?: string }
   | { kind: "new" }
   | { kind: "cost" }
   | { kind: "help" }
@@ -22,6 +24,10 @@ export function parseCommand(line: string): Command {
     case "mode":
       if (arg === undefined) return { kind: "mode" };
       return MODES.includes(arg as Mode) ? { kind: "mode", mode: arg as Mode } : { kind: "mode", error: `unknown mode: ${arg}` };
+    case "model":
+      return arg === undefined ? { kind: "model" } : { kind: "model", model: arg };
+    case "effort":
+      return arg === undefined ? { kind: "effort" } : { kind: "effort", effort: arg };
     case "new":
     case "cost":
     case "help":
