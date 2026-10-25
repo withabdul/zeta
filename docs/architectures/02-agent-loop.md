@@ -7,12 +7,14 @@ An `Engine` runs one turn. Zeta has two:
 | Engine | Loop | Zeta controls | Claude Code controls |
 | :--- | :--- | :--- | :--- |
 | `ZetaEngine` (`@zeta/core`) | `runTurn` below, over a `Provider` | Everything in this doc and in 03 | — |
-| `AgentSdkEngine` (`@zeta/claude-agent`) | Claude Agent SDK `query()` | Policy (PreToolUse hook + `canUseTool`), Zeta tools (in-process MCP server), guarded mode, budget limits (`maxTurns`, `maxBudgetUsd`), session resume | Loop, built-in tools, compaction, prompt caching, output handling |
+| `AgentSdkEngine` (`@zeta/claude-agent`) | Claude Agent SDK `query()` | System prompt, per-turn context, policy (PreToolUse hook + `canUseTool`), Zeta tools (in-process MCP server), guarded mode, budget limits (`maxTurns`, `maxBudgetUsd`), session resume | Loop, built-in tools, compaction, prompt caching, output handling |
 
 Rules for `AgentSdkEngine`:
 
 - Zeta policy runs in the `PreToolUse` hook, because Claude Code calls `canUseTool` only for calls it has not approved. `canUseTool` reuses the hook decision, so the owner is not asked twice.
 - Isolation from the host Claude Code setup: `settingSources: []`, `strictMcpConfig: true`, auto memory off, claude.ai connectors off.
+- System prompt: Zeta's own static `CORE_PROMPT` (`prompt.ts`), not the `claude_code` preset. The preset is Claude Code's identity, coding guidance, and human-in-the-loop permission model; Zeta has its own identity, modes, and policy engine. The core prompt has no per-turn values, so the prefix stays cached.
+- Per-turn context (block 7 below): `contextBlock()` puts a `<context>` block (mode, mode role text, local date/time, cwd, platform, guarded state) in front of the user message. Only the request gets it; `Session.history` keeps the owner's text. A mode change does not break the cache.
 - Built-in tools are limited to a list (`DEFAULT_BUILTIN_TOOLS`). Unknown tools are treated as `external` (owner approval).
 - Known gap: the built-in `Grep` can show lines from secret files when it searches a folder. Replace it with a Zeta `search` tool that skips secret files.
 - Auth: the SDK uses `ANTHROPIC_API_KEY` or the Claude login on the machine. The SDK docs say: "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." Zeta is for the owner only (00) and is not offered to others. The owner decides if subscription use fits the terms.
@@ -129,7 +131,7 @@ interface ToolSpec<A> {
 
 The provider receives **all** tools for the session. When the current mode does not allow a tool, the policy engine returns `tool_not_available_in_mode: <mode>`. The tool list never changes during a session, so the cache stays valid.
 
-Modes: `chat`, `assistant-task`, `coding-discovery`, `coding-edit`, `background`. The mode is a value in dynamic context (block 7), not a different prompt.
+Modes: `chat`, `assistant`, `coding-discovery`, `coding-edit`, `background`. The mode is a value in dynamic context (block 7), not a different system prompt. Each mode has a short role text (`MODE_PROMPTS`) that goes in the same block.
 
 ### Tool interface rules (P3, ACI)
 
@@ -144,12 +146,12 @@ Modes: `chat`, `assistant-task`, `coding-discovery`, `coding-edit`, `background`
 | Tool | Risk | Modes |
 | :--- | :--- | :--- |
 | `read_file`, `list_dir`, `search` | read | all except chat |
-| `edit_file`, `write_file` | write-local | coding-edit, assistant-task |
-| `run_shell` | write-local or destructive (classified per command) | coding-*, assistant-task |
+| `edit_file`, `write_file` | write-local | coding-edit, assistant |
+| `run_shell` | write-local or destructive (classified per command) | coding-*, assistant |
 | `web_fetch`, `web_search` | read (output starts guarded mode, see 05) | all |
 | `memory_search`, `memory_write`, `memory_invalidate` | read / write-local | all |
-| `send_message` | external | assistant-task, background |
-| `schedule_task` | write-local | assistant-task |
+| `send_message` | external | assistant, background |
+| `schedule_task` | write-local | assistant |
 | `spawn_subagent` | read (child has its own policy) | all except chat |
 | `load_skill` | read | all |
 | `read_output` | read | all (reads a saved full output by handle) |

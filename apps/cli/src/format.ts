@@ -1,7 +1,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalRequest, Mode, TurnResult } from "@zeta/core";
 
-export const MODES: Mode[] = ["chat", "assistant-task", "coding-discovery", "coding-edit", "background"];
+export const MODES: Mode[] = ["chat", "assistant", "coding-discovery", "coding-edit", "background"];
 
 export type Command =
   | { kind: "prompt"; text: string }

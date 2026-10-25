@@ -3,8 +3,8 @@ import * as z from "zod";
 
 // Policy descriptions of Claude Code built-in tools. The SDK runs them; Zeta only checks them (05).
 
-const WORK: Mode[] = ["assistant-task", "coding-discovery", "coding-edit", "background"];
-const EDIT: Mode[] = ["assistant-task", "coding-edit", "background"];
+const WORK: Mode[] = ["assistant", "coding-discovery", "coding-edit", "background"];
+const EDIT: Mode[] = ["assistant", "coding-edit", "background"];
 const ALL: Mode[] = ["chat", ...WORK];
 
 function spec(name: string, risk: Risk, modes: Mode[], extra: Partial<ToolSpec<any>> = {}): ToolSpec<any> {

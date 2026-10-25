@@ -1,6 +1,6 @@
 // Provider-neutral types. See docs/architectures/02-agent-loop.md.
 
-export type Mode = "chat" | "assistant-task" | "coding-discovery" | "coding-edit" | "background";
+export type Mode = "chat" | "assistant" | "coding-discovery" | "coding-edit" | "background";
 
 export type Risk = "read" | "write-local" | "external" | "destructive";
 

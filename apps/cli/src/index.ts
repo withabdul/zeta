@@ -19,7 +19,7 @@ import { version } from "../package.json";
 
 const { values } = parseArgs({
   options: {
-    mode: { type: "string", default: "assistant-task" },
+    mode: { type: "string", default: "assistant" },
     model: { type: "string" },
     cwd: { type: "string", default: process.cwd() },
   },

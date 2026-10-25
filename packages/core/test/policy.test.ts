@@ -10,7 +10,7 @@ const shell: ToolSpec<{ command: string }> = {
   description: "Run a shell command.",
   args: z.object({ command: z.string() }),
   risk: "write-local",
-  modes: ["assistant-task", "coding-edit", "coding-discovery"],
+  modes: ["assistant", "coding-edit", "coding-discovery"],
   output: { maxLines: 60, keep: "head+tail" },
   shellCommand: (a) => a.command,
   run: async () => ({ text: "" }),
@@ -21,7 +21,7 @@ const readFile: ToolSpec<{ path: string }> = {
   description: "Read a file.",
   args: z.object({ path: z.string() }),
   risk: "read",
-  modes: ["assistant-task", "coding-edit", "coding-discovery"],
+  modes: ["assistant", "coding-edit", "coding-discovery"],
   output: { maxLines: 100, keep: "head" },
   paths: (a) => [a.path],
   run: async () => ({ text: "" }),
@@ -32,7 +32,7 @@ const sendMessage: ToolSpec<{ to: string; text: string }> = {
   description: "Send a message.",
   args: z.object({ to: z.string(), text: z.string() }),
   risk: "external",
-  modes: ["assistant-task", "background"],
+  modes: ["assistant", "background"],
   output: { maxLines: 10, keep: "head" },
   run: async () => ({ text: "sent" }),
 };
@@ -99,7 +99,7 @@ describe("modes and guarded mode", () => {
 
   test("external action needs approval in guarded mode", () => {
     const allowAll = new PolicyEngine([{ tool: "*", decision: "allow" }]);
-    const c = { ...ctx, mode: "assistant-task" as const };
+    const c = { ...ctx, mode: "assistant" as const };
     expect(allowAll.check(sendMessage, { to: "x", text: "y" }, c).kind).toBe("allow");
     expect(allowAll.check(sendMessage, { to: "x", text: "y" }, { ...c, guarded: true }).kind).toBe("ask");
   });

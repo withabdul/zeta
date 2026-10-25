@@ -13,6 +13,7 @@ import {
 import { DEFAULT_BUILTIN_TOOLS } from "./builtin";
 import { MCP_SERVER, zetaMcpServer } from "./mcp";
 import { policyBridge } from "./policy-bridge";
+import { CORE_PROMPT, contextBlock } from "./prompt";
 
 export interface AgentSdkEngineOptions {
   registry: ToolRegistry;
@@ -24,8 +25,8 @@ export interface AgentSdkEngineOptions {
   effort?: EffortLevel;
   /** Stored Anthropic key. ANTHROPIC_API_KEY in the environment wins. */
   apiKey?: string;
-  /** Zeta rules added after the Claude Code system prompt. */
-  systemAppend?: string;
+  /** Replaces CORE_PROMPT. */
+  systemPrompt?: string;
   builtinTools?: string[];
   limits?: Limits;
   /** Sees every SDK message, for progress output. */
@@ -123,13 +124,15 @@ export class AgentSdkEngine implements Engine {
       },
       maxTurns: limits.maxSteps,
       maxBudgetUsd: limits.maxCostUsd,
-      systemPrompt: { type: "preset", preset: "claude_code", append: this.o.systemAppend },
+      systemPrompt: this.o.systemPrompt ?? CORE_PROMPT,
       env: childEnv(this.apiKey),
     };
 
     let final: TurnResult | undefined;
     try {
-      for await (const msg of (this.o.queryFn ?? query)({ prompt: userText, options })) {
+      // History keeps the owner's text; only the request gets the per-turn context.
+      const prompt = `${contextBlock(s)}\n\n${userText}`;
+      for await (const msg of (this.o.queryFn ?? query)({ prompt, options })) {
         this.o.onMessage?.(msg);
         final = this.handle(s, msg) ?? final;
       }

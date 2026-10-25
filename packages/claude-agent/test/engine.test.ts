@@ -2,14 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { query } from "@anthropic-ai/claude-agent-sdk";
 import { OutputStore, PolicyEngine, Session, ToolRegistry, type ApprovalRequest } from "@zeta/core";
 import * as z from "zod";
-import { AgentSdkEngine, policyBridge } from "../src";
+import { AgentSdkEngine, CORE_PROMPT, contextBlock, MODE_PROMPTS, policyBridge } from "../src";
 
 const registry = new ToolRegistry().register({
   name: "send_message",
   description: "Send a message.",
   args: z.object({ text: z.string() }),
   risk: "external",
-  modes: ["assistant-task"],
+  modes: ["assistant"],
   output: { maxLines: 10, keep: "head" },
   run: async () => ({ text: "sent" }),
 });
@@ -19,7 +19,7 @@ const signal = new AbortController().signal;
 
 function bridge(approveResult = false) {
   const approvals: ApprovalRequest[] = [];
-  const session = new Session("s1", "assistant-task", process.cwd());
+  const session = new Session("s1", "assistant", process.cwd());
   const b = policyBridge(
     { policy: allowAll, registry, approve: async (r) => (approvals.push(r), approveResult) },
     session,
@@ -76,7 +76,7 @@ const engine = (messages: unknown[]) =>
 
 describe("AgentSdkEngine", () => {
   test("maps a success result and keeps the session id for resume", async () => {
-    const s = new Session("s1", "assistant-task", process.cwd());
+    const s = new Session("s1", "assistant", process.cwd());
     const r = await engine([
       { type: "system", subtype: "init", session_id: "abc" },
       { type: "result", subtype: "success", result: "halo", num_turns: 3, total_cost_usd: 0.02, session_id: "abc" },
@@ -87,12 +87,26 @@ describe("AgentSdkEngine", () => {
   });
 
   test("charges only the new cost on a resumed session", async () => {
-    const s = new Session("s1", "assistant-task", process.cwd());
+    const s = new Session("s1", "assistant", process.cwd());
     s.engine = { sessionId: "abc", costUsd: 0.02 };
     const r = await engine([
       { type: "result", subtype: "success", result: "ok", num_turns: 1, total_cost_usd: 0.05, session_id: "abc" },
     ]).runTurn(s, "again");
     expect(r.costUsd).toBeCloseTo(0.03);
+  });
+
+  test("sends the Zeta prompt and the per-turn context; history keeps the owner's text", async () => {
+    const calls: { prompt: string; options: { systemPrompt: unknown } }[] = [];
+    const queryFn = ((args: (typeof calls)[number]) => {
+      calls.push(args);
+      return fakeQuery([{ type: "result", subtype: "success", result: "ok", num_turns: 1, total_cost_usd: 0, session_id: "abc" }])(args as never);
+    }) as unknown as typeof query;
+    const s = new Session("s1", "coding-edit", process.cwd());
+    await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(s, "fix it");
+    expect(calls[0]!.options.systemPrompt).toBe(CORE_PROMPT);
+    expect(calls[0]!.prompt).toStartWith("<context>\nmode: coding-edit\n");
+    expect(calls[0]!.prompt).toEndWith("</context>\n\nfix it");
+    expect(s.history[0]).toEqual({ role: "user", content: "fix it" });
   });
 
   test("max turns maps to a budget stop", async () => {
@@ -101,5 +115,22 @@ describe("AgentSdkEngine", () => {
       { type: "result", subtype: "error_max_turns", num_turns: 40, total_cost_usd: 1, session_id: "abc" },
     ]).runTurn(s, "fix it");
     expect(r).toMatchObject({ status: "budget", reason: "error_max_turns" });
+  });
+});
+
+describe("prompt", () => {
+  test("the core prompt has no per-turn values, so the cached prefix stays the same", () => {
+    expect(CORE_PROMPT).not.toContain(process.cwd());
+    expect(CORE_PROMPT).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  test("context block has mode, role, date, cwd, platform, and guarded only when on", () => {
+    const s = new Session("s1", "chat", "/w");
+    const block = contextBlock(s, new Date(2026, 9, 25, 9, 5));
+    expect(block).toContain(`mode: chat\nmode_role: ${MODE_PROMPTS.chat}\ndate: 2026-10-25 Sun 09:05 `);
+    expect(block).toContain(`cwd: /w\nplatform: ${process.platform}`);
+    expect(block).not.toContain("guarded");
+    s.guarded = true;
+    expect(contextBlock(s)).toContain("guarded: yes");
   });
 });
