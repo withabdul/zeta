@@ -40,6 +40,29 @@ export const HELP = [
 
 const MAX_ITEMS = 8;
 const IGNORED = new Set([".git", "node_modules"]);
+const IGNORE_TTL_MS = 2000;
+const ignoreCache = new Map<string, { at: number; names: Set<string> }>();
+
+/**
+ * The names that git ignores in dir (.gitignore, .git/info/exclude, global excludes).
+ * Empty outside a repository or without git. Hints run on each key, so the answer is kept for a moment.
+ */
+export function gitIgnored(dir: string, entries: { name: string; isDirectory(): boolean }[]): Set<string> {
+  const hit = ignoreCache.get(dir);
+  if (hit && Date.now() - hit.at < IGNORE_TTL_MS) return hit.names;
+  // A trailing slash lets "dist/" patterns match; paths in .git make check-ignore fail.
+  const paths = entries.filter((e) => !IGNORED.has(e.name)).map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+  let names = new Set<string>();
+  try {
+    const r = Bun.spawnSync(["git", "check-ignore", "-z", "--stdin"], { cwd: dir, stdin: Buffer.from(paths.join("\0")), stderr: "ignore" });
+    // Exit 0: some paths are ignored. 1: none. 128: not a repository.
+    if (r.exitCode === 0) names = new Set(r.stdout.toString().split("\0").filter(Boolean).map((p) => p.replace(/\/$/, "")));
+  } catch {
+    // No git: only IGNORED applies.
+  }
+  ignoreCache.set(dir, { at: Date.now(), names });
+  return names;
+}
 
 /** The "/command" or "@path" token that ends at the cursor, if any. */
 export function activeToken(buffer: string, cursor: number) {
@@ -81,8 +104,12 @@ export function fileItems(query: string, cwd: string): Suggestion[] {
   } catch {
     return [];
   }
+  // Hidden and ignored entries show only when the typed name starts them.
+  const ignored = gitIgnored(dir, entries);
   const visible = entries.filter(
-    (e) => (prefix.startsWith(".") || !e.name.startsWith(".")) && (!IGNORED.has(e.name) || (prefix !== "" && e.name.startsWith(prefix))),
+    (e) =>
+      (prefix.startsWith(".") || !e.name.startsWith(".")) &&
+      ((!IGNORED.has(e.name) && !ignored.has(e.name)) || (prefix !== "" && e.name.startsWith(prefix))),
   );
   const sorted = visible.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
   return rank(sorted, (e) => e.name, prefix)

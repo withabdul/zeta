@@ -52,6 +52,20 @@ describe("suggest", () => {
     expect(labels("@zzz")).toBeUndefined();
   });
 
+  test("files: gitignored entries only on request", () => {
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, "dist"), { recursive: true });
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, ".gitignore"), "dist/\n*.log\n!keep.log\n");
+    writeFileSync(join(repo, "app.log"), "");
+    writeFileSync(join(repo, "keep.log"), "");
+    writeFileSync(join(repo, "main.ts"), "");
+    Bun.spawnSync(["git", "init", "-q"], { cwd: repo });
+    expect(labels("@repo/")).toEqual(["repo/src/", "repo/keep.log", "repo/main.ts"]);
+    expect(labels("@repo/di")).toEqual(["repo/dist/"]);
+    expect(labels("@repo/app")).toEqual(["repo/app.log"]);
+  });
+
   test("accept: a file adds a space, a directory keeps the list open", () => {
     const s = suggest("baca @src/co", 12, dir)!;
     expect(applySuggestion("baca @src/co", s, s.items[1]!)).toEqual({ buffer: "baca @src/config.ts ", cursor: 20 });
