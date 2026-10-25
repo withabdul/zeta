@@ -12,7 +12,12 @@
     "apps/cli": {
       "name": "@zeta/cli",
       "version": "0.0.0",
+      "bin": {
+        "zeta": "src/index.ts",
+      },
       "dependencies": {
+        "@anthropic-ai/claude-agent-sdk": "0.3.310",
+        "@zeta/claude-agent": "workspace:*",
         "@zeta/core": "workspace:*",
       },
     },

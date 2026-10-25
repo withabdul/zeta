@@ -16,7 +16,8 @@ Design: [docs/architectures/](docs/architectures/README.md)
 | `packages/tools` | Placeholder | 02 |
 | `packages/runner` | Placeholder (shell runner, no sandbox in v1) | 05 |
 | `packages/evals` | Placeholder | 08 |
-| `apps/daemon`, `apps/cli` | Placeholder | 01 |
+| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check), approvals in the terminal, cost per turn | 02, 05, 06 |
+| `apps/daemon` | Placeholder | 01 |
 
 ## Commands
 
@@ -24,4 +25,5 @@ Design: [docs/architectures/](docs/architectures/README.md)
 bun install
 bun test
 bun run typecheck
+bun run zeta -- --mode coding-edit   # REPL; options: --mode, --model, --cwd
 ```
