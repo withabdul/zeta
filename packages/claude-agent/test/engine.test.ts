@@ -1,0 +1,105 @@
+import { describe, expect, test } from "bun:test";
+import type { query } from "@anthropic-ai/claude-agent-sdk";
+import { OutputStore, PolicyEngine, Session, ToolRegistry, type ApprovalRequest } from "@zeta/core";
+import * as z from "zod";
+import { AgentSdkEngine, policyBridge } from "../src";
+
+const registry = new ToolRegistry().register({
+  name: "send_message",
+  description: "Send a message.",
+  args: z.object({ text: z.string() }),
+  risk: "external",
+  modes: ["assistant-task"],
+  output: { maxLines: 10, keep: "head" },
+  run: async () => ({ text: "sent" }),
+});
+
+const allowAll = new PolicyEngine([{ tool: "*", decision: "allow" }]);
+const signal = new AbortController().signal;
+
+function bridge(approveResult = false) {
+  const approvals: ApprovalRequest[] = [];
+  const session = new Session("s1", "assistant-task", process.cwd());
+  const b = policyBridge(
+    { policy: allowAll, registry, approve: async (r) => (approvals.push(r), approveResult) },
+    session,
+  );
+  const pre = (tool_name: string, tool_input: unknown, tool_use_id = "t1") =>
+    b.preToolUse(
+      { hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id, session_id: "x", transcript_path: "", cwd: "" } as never,
+      tool_use_id,
+      { signal },
+    );
+  return { b, session, approvals, pre };
+}
+
+const decision = (out: unknown) => (out as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision;
+
+describe("policyBridge", () => {
+  test("built-in Bash reading .env asks the owner, and the deny reaches the SDK", async () => {
+    const { approvals, pre } = bridge(false);
+    expect(decision(await pre("Bash", { command: "cat .env" }))).toBe("deny");
+    expect(approvals[0]!.reason).toStartWith("secret file");
+  });
+
+  test("built-in Read of a normal file is allowed", async () => {
+    const { approvals, pre } = bridge();
+    expect(decision(await pre("Read", { file_path: "src/app.ts" }))).toBe("allow");
+    expect(approvals).toHaveLength(0);
+  });
+
+  test("WebFetch starts guarded mode; then a Zeta external tool asks the owner", async () => {
+    const { b, session, approvals, pre } = bridge(true);
+    await b.postToolUse({ hook_event_name: "PostToolUse", tool_name: "WebFetch", tool_input: {}, tool_response: "", tool_use_id: "t1" } as never, "t1", { signal });
+    expect(session.guarded).toBe(true);
+    expect(decision(await pre("mcp__zeta__send_message", { text: "hi" }, "t2"))).toBe("allow");
+    expect(approvals[0]!.reason).toStartWith("guarded mode");
+  });
+
+  test("canUseTool reuses the hook result and does not ask twice", async () => {
+    const { b, approvals, pre } = bridge(true);
+    await pre("Bash", { command: "cat .env" }, "t9");
+    const r = await b.canUseTool("Bash", { command: "cat .env" }, { signal, toolUseID: "t9" } as never);
+    expect(r?.behavior).toBe("allow");
+    expect(approvals).toHaveLength(1);
+  });
+});
+
+function fakeQuery(messages: unknown[]): typeof query {
+  return (async function* () {
+    for (const m of messages) yield m;
+  }) as unknown as typeof query;
+}
+
+const engine = (messages: unknown[]) =>
+  new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn: fakeQuery(messages) });
+
+describe("AgentSdkEngine", () => {
+  test("maps a success result and keeps the session id for resume", async () => {
+    const s = new Session("s1", "assistant-task", process.cwd());
+    const r = await engine([
+      { type: "system", subtype: "init", session_id: "abc" },
+      { type: "result", subtype: "success", result: "halo", num_turns: 3, total_cost_usd: 0.02, session_id: "abc" },
+    ]).runTurn(s, "hi");
+    expect(r).toEqual({ status: "done", text: "halo", steps: 3, costUsd: 0.02 });
+    expect(s.engine).toEqual({ sessionId: "abc", costUsd: 0.02 });
+    expect(s.history.at(-1)).toMatchObject({ role: "assistant", content: "halo" });
+  });
+
+  test("charges only the new cost on a resumed session", async () => {
+    const s = new Session("s1", "assistant-task", process.cwd());
+    s.engine = { sessionId: "abc", costUsd: 0.02 };
+    const r = await engine([
+      { type: "result", subtype: "success", result: "ok", num_turns: 1, total_cost_usd: 0.05, session_id: "abc" },
+    ]).runTurn(s, "again");
+    expect(r.costUsd).toBeCloseTo(0.03);
+  });
+
+  test("max turns maps to a budget stop", async () => {
+    const s = new Session("s1", "coding-edit", process.cwd());
+    const r = await engine([
+      { type: "result", subtype: "error_max_turns", num_turns: 40, total_cost_usd: 1, session_id: "abc" },
+    ]).runTurn(s, "fix it");
+    expect(r).toMatchObject({ status: "budget", reason: "error_max_turns" });
+  });
+});
