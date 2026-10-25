@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { AgentSdkEngine, checkTool } from "@zeta/claude-agent";
 import { OutputStore, PolicyEngine, Session, ToolRegistry, type ApprovalRequest, type Mode } from "@zeta/core";
+import { globTool } from "@zeta/tools";
 import { attachMentions } from "./attach";
 import { HELP, suggest } from "./complete";
 import { loadConfig, saveConfig } from "./config";
@@ -74,7 +75,7 @@ let lastCall: string | undefined;
 
 const config = loadConfig();
 const keys = loadKeys();
-const registry = new ToolRegistry();
+const registry = new ToolRegistry().register(globTool);
 const policy = new PolicyEngine();
 const engine = new AgentSdkEngine({
   registry,

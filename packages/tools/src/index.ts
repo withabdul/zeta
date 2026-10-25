@@ -1,2 +1,2 @@
-// Not implemented yet. Design: docs/architectures/02-agent-loop.md
-export {};
+// Zeta tools. Design: docs/architectures/02-agent-loop.md
+export * from "./glob";

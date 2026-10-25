@@ -40,8 +40,11 @@ const BUILTIN: Record<string, ToolSpec<any>> = {
   TodoWrite: spec("TodoWrite", "read", ALL),
 };
 
-/** Built-in tools Zeta enables by default. */
-export const DEFAULT_BUILTIN_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite"];
+/**
+ * Built-in tools Zeta enables by default.
+ * No Glob: it reads .gitignore only inside a git repository. Zeta has its own (@zeta/tools).
+ */
+export const DEFAULT_BUILTIN_TOOLS = ["Bash", "Read", "Write", "Edit", "Grep", "WebFetch", "WebSearch", "TodoWrite"];
 
 /** Unknown tools are treated as external: the owner approves them. */
 export function builtinSpec(name: string): ToolSpec<any> {
