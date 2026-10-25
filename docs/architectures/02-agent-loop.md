@@ -1,0 +1,155 @@
+# 02 — Agent Loop, Provider Adapter, Tools
+
+## Engines (D11)
+
+An `Engine` runs one turn. Zeta has two:
+
+| Engine | Loop | Zeta controls | Claude Code controls |
+| :--- | :--- | :--- | :--- |
+| `ZetaEngine` (`@zeta/core`) | `runTurn` below, over a `Provider` | Everything in this doc and in 03 | — |
+| `AgentSdkEngine` (`@zeta/claude-agent`) | Claude Agent SDK `query()` | Policy (PreToolUse hook + `canUseTool`), Zeta tools (in-process MCP server), guarded mode, budget limits (`maxTurns`, `maxBudgetUsd`), session resume | Loop, built-in tools, compaction, prompt caching, output handling |
+
+Rules for `AgentSdkEngine`:
+
+- Zeta policy runs in the `PreToolUse` hook, because Claude Code calls `canUseTool` only for calls it has not approved. `canUseTool` reuses the hook decision, so the owner is not asked twice.
+- Isolation from the host Claude Code setup: `settingSources: []`, `strictMcpConfig: true`, auto memory off, claude.ai connectors off.
+- Built-in tools are limited to a list (`DEFAULT_BUILTIN_TOOLS`). Unknown tools are treated as `external` (owner approval).
+- Known gap: the built-in `Grep` can show lines from secret files when it searches a folder. Replace it with a Zeta `search` tool that skips secret files.
+- Auth: the SDK uses `ANTHROPIC_API_KEY` or the Claude login on the machine. The SDK docs say: "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." Zeta is for the owner only (00) and is not offered to others. The owner decides if subscription use fits the terms.
+- Each session starts a Claude Code process. Measure its RAM against the 500 MB target (01).
+
+## Agent loop
+
+One turn = one call to `runTurn(session, event)`. The loop is plain code. It does not depend on the model to stop.
+
+```ts
+async function runTurn(s: Session, ev: InboundEvent): Promise<TurnResult> {
+  const budget = Budget.forTurn(s.mode, ev.kind);      // steps, tokens, cost, wall time
+  s.history.append(userMessage(ev));
+
+  while (true) {
+    const req = assemble(s, budget);                    // see "Prompt layout"
+    const res = await provider.generate(req);
+    budget.charge(res.usage);
+    s.history.append(res.message);
+
+    if (res.toolCalls.length === 0) return done(res);
+    if (budget.exhausted()) return stopped("budget", res);
+
+    const results = await runToolCalls(s, res.toolCalls); // validate -> policy -> execute -> window
+    s.history.append(toolResults(results));
+
+    if (loopGuard.detect(s.history)) return stopped("loop", res);
+  }
+}
+```
+
+### Stop conditions (in code)
+
+| Condition | Default | Action |
+| :--- | :--- | :--- |
+| Max steps per turn | assistant 12, coding 40 | Stop, tell the owner what is done and what is not |
+| Max cost per turn | set per mode | Stop and ask to continue |
+| Wall time | 10 min foreground | Move work to a background task (06) |
+| Loop guard | same tool + same args 3 times, or same error 3 times | Stop or inject one short hint |
+
+The loop guard is a direct answer to P12 and P13: long trajectories make agents repeat steps and fail to stop.
+
+### Failure traces become code (P4, P5)
+
+The trace store (08) groups failed tool calls by pattern. When a pattern repeats, a developer adds a **guard** or **fixer** in code:
+
+- Guard: block a known bad action before it runs (example: edit on a file the model did not read in this session).
+- Fixer: repair a known bad argument without a model call (example: relative path to absolute path, wrong line range clamped to file length).
+
+Guards and fixers live in `packages/core/guards/`. Each one has a test from a real trace.
+
+## Provider adapter
+
+One interface. Each provider has an adapter. The loop never imports a provider SDK.
+
+```ts
+interface Provider {
+  generate(req: ModelRequest): Promise<ModelResponse>;
+  stream?(req: ModelRequest): AsyncIterable<ModelEvent>;
+  countTokens?(req: ModelRequest): Promise<number>;
+}
+
+interface ModelRequest {
+  model: string;
+  prefix: { tools: ToolDef[]; system: string };   // stable, cached
+  dynamic: ContextBlock[];                         // memory, mode, time — after cache breakpoint
+  history: Message[];
+  maxOutputTokens: number;
+  toolChoice?: "auto" | "none" | { name: string };
+}
+```
+
+- Native tool calling for every provider. The adapter converts `ToolDef` (Zod) to the provider schema.
+- The adapter sets cache markers where the provider supports explicit caching. Where caching is automatic, the adapter keeps the prefix byte-identical.
+- Model per role: `main`, `subagent`, `compactor`, `router`. The config maps each role to a provider and model.
+
+## Prompt layout and cache
+
+Order from top to bottom. Items higher in the list change less often.
+
+| # | Block | Changes when | Cached |
+| :--- | :--- | :--- | :--- |
+| 1 | Tool definitions (full fixed set) | Release of a new Zeta version | yes |
+| 2 | System prompt: core rules (short) | Release | yes |
+| 3 | Persona (`SOUL.md`, distilled) | Owner edits it (applies at next session) | yes |
+| 4 | Skills index (name + one line each) | Skill install / remove (next session) | yes |
+| — | **cache breakpoint** | | |
+| 5 | Session summary (from compaction) | Compaction | yes, second breakpoint |
+| 6 | History window | Every step | partial (provider dependent) |
+| 7 | Dynamic context: current mode, date/time, retrieved memory, channel info | Every turn | no |
+
+Rules:
+
+- No timestamp, random ID, or per-turn value in blocks 1–4.
+- Owner edits to persona or skills apply at the **next** session. The current session keeps its frozen copy.
+- Dynamic context goes near the end of the request, close to the user message. This uses the recency effect (P11) and keeps the prefix stable.
+
+## Tool registry
+
+```ts
+interface ToolSpec<A> {
+  name: string;
+  description: string;          // one or two short sentences
+  args: ZodSchema<A>;
+  risk: "read" | "write-local" | "external" | "destructive";
+  modes: Mode[];                // modes where the tool is allowed
+  output: { maxLines: number; keep: "head" | "tail" | "head+tail" };
+  defaults?: (ctx: ToolContext) => Partial<A>;   // preference binding, see 04
+  run(args: A, ctx: ToolContext): Promise<ToolOutput>;
+}
+```
+
+### Mask, do not remove
+
+The provider receives **all** tools for the session. When the current mode does not allow a tool, the policy engine returns `tool_not_available_in_mode: <mode>`. The tool list never changes during a session, so the cache stays valid.
+
+Modes: `chat`, `assistant-task`, `coding-discovery`, `coding-edit`, `background`. The mode is a value in dynamic context (block 7), not a different prompt.
+
+### Tool interface rules (P3, ACI)
+
+- File read: line range required above a size limit. Return line numbers.
+- Search: paginated, max N results, return path + line + short excerpt.
+- Edit: exact string replacement or unified diff. Never full file rewrite above a size limit.
+- Shell: return exit code + windowed output + handle to full output (03).
+- Every error message tells the model what to do next, in one line.
+
+### Starter tool set
+
+| Tool | Risk | Modes |
+| :--- | :--- | :--- |
+| `read_file`, `list_dir`, `search` | read | all except chat |
+| `edit_file`, `write_file` | write-local | coding-edit, assistant-task |
+| `run_shell` | write-local or destructive (classified per command) | coding-*, assistant-task |
+| `web_fetch`, `web_search` | read (output starts guarded mode, see 05) | all |
+| `memory_search`, `memory_write`, `memory_invalidate` | read / write-local | all |
+| `send_message` | external | assistant-task, background |
+| `schedule_task` | write-local | assistant-task |
+| `spawn_subagent` | read (child has its own policy) | all except chat |
+| `load_skill` | read | all |
+| `read_output` | read | all (reads a saved full output by handle) |
