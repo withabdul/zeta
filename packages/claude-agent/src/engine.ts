@@ -1,4 +1,4 @@
-import { query, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type AccountInfo, type EffortLevel, type ModelInfo, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
   limitsFor,
   type ApprovalRequest,
@@ -20,6 +20,10 @@ export interface AgentSdkEngineOptions {
   outputs: OutputStore;
   approve: (req: ApprovalRequest) => Promise<boolean>;
   model?: string;
+  /** Undefined = the model default. */
+  effort?: EffortLevel;
+  /** Stored Anthropic key. ANTHROPIC_API_KEY in the environment wins. */
+  apiKey?: string;
   /** Zeta rules added after the Claude Code system prompt. */
   systemAppend?: string;
   builtinTools?: string[];
@@ -31,19 +35,71 @@ export interface AgentSdkEngineOptions {
 }
 
 /** Variables the Claude Code process must not inherit or must have, so host settings do not leak in. */
-function childEnv(): Record<string, string | undefined> {
+function childEnv(apiKey?: string): Record<string, string | undefined> {
   return {
     ...process.env,
+    ...(apiKey && !process.env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: apiKey } : {}),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     CLAUDE_AGENT_SDK_CLIENT_APP: "zeta/0.0.0",
   };
 }
 
+export interface EngineInfo {
+  models: ModelInfo[];
+  account: AccountInfo;
+}
+
 export class AgentSdkEngine implements Engine {
   readonly name = "claude-agent-sdk";
+  /** The model for the next turn. Undefined = the SDK default. */
+  model: string | undefined;
+  /** The effort for the next turn. Undefined = the model default. */
+  effort: EffortLevel | undefined;
+  private apiKey: string | undefined;
+  private info?: Promise<EngineInfo>;
 
-  constructor(private readonly o: AgentSdkEngineOptions) {}
+  constructor(private readonly o: AgentSdkEngineOptions) {
+    this.model = o.model;
+    this.effort = o.effort;
+    this.apiKey = o.apiKey;
+  }
+
+  /** Uses the key from the next turn, and loads the models and account again. */
+  setApiKey(key: string | undefined) {
+    this.apiKey = key;
+    this.info = undefined;
+  }
+
+  /** Models the SDK supports and the login. One idle Claude Code process starts on the first call; the result is kept. */
+  inspect(cwd: string): Promise<EngineInfo> {
+    this.info ??= this.fetchInfo(cwd).catch((e) => {
+      this.info = undefined;
+      throw e;
+    });
+    return this.info;
+  }
+
+  async listModels(cwd: string): Promise<ModelInfo[]> {
+    return (await this.inspect(cwd)).models;
+  }
+
+  private async fetchInfo(cwd: string): Promise<EngineInfo> {
+    let stop!: () => void;
+    const stopped = new Promise<void>((r) => (stop = r));
+    // Streaming input that sends no message, so no API call occurs.
+    async function* idle(): AsyncGenerator<SDKUserMessage> {
+      await stopped;
+    }
+    const q = (this.o.queryFn ?? query)({ prompt: idle(), options: { cwd, settingSources: [], strictMcpConfig: true, env: childEnv(this.apiKey) } });
+    try {
+      const [models, account] = await Promise.all([q.supportedModels(), q.accountInfo()]);
+      return { models, account };
+    } finally {
+      stop();
+      q.close();
+    }
+  }
 
   async runTurn(s: Session, userText: string): Promise<TurnResult> {
     const limits = this.o.limits ?? limitsFor(s.mode);
@@ -52,7 +108,8 @@ export class AgentSdkEngine implements Engine {
 
     const options: Options = {
       cwd: s.cwd,
-      model: this.o.model,
+      model: this.model,
+      effort: this.effort,
       resume: s.engine.sessionId,
       settingSources: [],
       strictMcpConfig: true,
@@ -67,7 +124,7 @@ export class AgentSdkEngine implements Engine {
       maxTurns: limits.maxSteps,
       maxBudgetUsd: limits.maxCostUsd,
       systemPrompt: { type: "preset", preset: "claude_code", append: this.o.systemAppend },
-      env: childEnv(),
+      env: childEnv(this.apiKey),
     };
 
     let final: TurnResult | undefined;
