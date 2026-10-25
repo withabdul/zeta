@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { approvalText, parseCommand, progressLines, resultLine, short } from "../src/format";
+import { approvalText, parseCommand, resultLine, short } from "../src/format";
 
 describe("parseCommand", () => {
   test("plain text is a prompt", () => {
@@ -45,14 +45,5 @@ describe("format", () => {
     expect(resultLine({ status: "budget", text: "", steps: 40, costUsd: 1, reason: "error_max_turns" }, 1, false)).toBe(
       "[budget · 40 steps · $1.0000 · total $1.0000 · error_max_turns]",
     );
-  });
-
-  test("progress lines list tool calls only", () => {
-    const msg = {
-      type: "assistant",
-      message: { content: [{ type: "text", text: "ok" }, { type: "tool_use", id: "1", name: "Bash", input: { command: "ls" } }] },
-    };
-    expect(progressLines(msg as never)).toEqual(['→ Bash {"command":"ls"}']);
-    expect(progressLines({ type: "system" } as never)).toEqual([]);
   });
 });

@@ -5,13 +5,16 @@ import { OutputStore, PolicyEngine, Session, ToolRegistry, type ApprovalRequest,
 import { attachMentions } from "./attach";
 import { HELP, suggest } from "./complete";
 import { loadConfig, saveConfig } from "./config";
-import { readLine } from "./editor";
-import { approvalText, MODES, parseCommand, progressLines, resultLine } from "./format";
+import { listenKeys, readLine } from "./editor";
+import { approvalText, MODES, parseCommand, resultLine } from "./format";
+import { renderMarkdown } from "./markdown";
 import { openModelPicker } from "./model-picker";
 import { loadCatalog } from "./models-dev";
 import { anthropicProvider, closestEffort, effortKey, isEffort, type Effort, type Provider, type ProviderModel } from "./providers";
 import { loadKeys } from "./secrets";
 import { paint } from "./theme";
+import { callLine, doneLine, ToolLog } from "./tool-log";
+import { closeTranscript, openTranscript, say, transcriptOpen } from "./transcript";
 import { welcomeLines } from "./welcome";
 import { version } from "../package.json";
 
@@ -35,12 +38,39 @@ const err = (t: string) => paint(t, "err");
 /** "label: value" with the value in the accent color. */
 const info = (label: string, value: string) => `${dim(`${label}:`)} ${paint(value, "accent")}`;
 
+const tools = new ToolLog();
+/** Resolves when the Ctrl+O transcript closes; undefined while it is not open. */
+let viewing: Promise<void> | undefined;
+const showTranscript = () => (viewing ??= openTranscript(tools).finally(() => (viewing = undefined)));
+
+/** Keys while a turn runs: Ctrl+O opens the transcript, Ctrl+C ends Zeta as before. */
+let stopKeys: (() => void) | undefined;
+const turnKeys = () =>
+  listenKeys((key) => {
+    if (transcriptOpen() || !key.ctrl) return;
+    if (key.name === "o") void showTranscript();
+    if (key.name === "c") {
+      process.stdin.setRawMode(false);
+      process.exit(130);
+    }
+  });
+
 async function approve(r: ApprovalRequest): Promise<boolean> {
+  // The prompt needs the normal screen and its own keys.
+  closeTranscript();
+  const inTurn = stopKeys !== undefined;
+  stopKeys?.();
   const [head, ...rest] = approvalText(r).split("\n");
   console.log([paint(`⚠ ${head}`, "warn"), ...rest].join("\n"));
   const answer = await readLine(paint("allow? [y/N] ", "warn"));
+  if (inTurn) stopKeys = turnKeys();
   return /^y(es)?$/i.test(answer?.trim() ?? "");
 }
+
+/** The assistant wrote text in this turn, so its final text is on screen already. */
+let turnText = false;
+/** The last call line on screen, to know when a result line must name its call. */
+let lastCall: string | undefined;
 
 const config = loadConfig();
 const keys = loadKeys();
@@ -53,7 +83,21 @@ const engine = new AgentSdkEngine({
   approve,
   model: values.model ?? config.model,
   apiKey: keys.anthropic,
-  onMessage: (msg) => progressLines(msg).forEach((l) => console.log(`${paint(l.slice(0, 1), "accent")}${dim(l.slice(1))}`)),
+  onMessage: (msg) => {
+    for (const e of tools.add(msg)) {
+      if (e.kind === "text") {
+        turnText = true;
+        lastCall = undefined;
+        say(renderMarkdown(e.text));
+      } else if (e.kind === "call") {
+        lastCall = e.call.id;
+        say(callLine(e.call));
+      } else {
+        say(doneLine(e.call, e.call.id !== lastCall));
+        lastCall = undefined;
+      }
+    }
+  },
 });
 
 const newSession = (mode: Mode) => new Session(crypto.randomUUID(), mode, values.cwd);
@@ -138,6 +182,7 @@ while (true) {
       });
     },
     history,
+    onCtrlO: showTranscript,
   });
   if (line === null) break;
   if (line.trim() && history.at(-1) !== line) history.push(line);
@@ -159,6 +204,7 @@ while (true) {
     case "new":
       session = newSession(session.mode);
       totalUsd = 0;
+      tools.clear();
       console.log(info("session", "new"));
       continue;
     case "mode":
@@ -210,9 +256,16 @@ while (true) {
         checkTool({ registry, policy, approve }, s, "Read", { file_path: path }),
       );
       notes.forEach((n) => console.log(dim(n)));
+      turnText = false;
+      lastCall = undefined;
+      stopKeys = turnKeys();
       const r = await engine.runTurn(s, prompt);
+      // An open transcript keeps the keys until the owner closes it.
+      await viewing;
+      stopKeys?.();
+      stopKeys = undefined;
       totalUsd += r.costUsd;
-      if (r.text) console.log(r.text);
+      if (r.text && !turnText) console.log(renderMarkdown(r.text));
       console.log(paint(resultLine(r, totalUsd, s.guarded), r.status === "done" ? "muted" : "err"));
     }
   }

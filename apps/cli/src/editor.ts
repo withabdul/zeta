@@ -137,7 +137,10 @@ let keypressReady = false;
 let pipedLines: AsyncIterator<string> | undefined;
 
 /** Reads one line. Resolves null on Ctrl+D, or Ctrl+C on an empty line. */
-export function readLine(prompt: string, opts: { suggest?: Suggest; history?: string[] } = {}): Promise<string | null> {
+export function readLine(
+  prompt: string,
+  opts: { suggest?: Suggest; history?: string[]; /** Ctrl+O; the line comes back when it resolves. */ onCtrlO?: () => Promise<void> } = {},
+): Promise<string | null> {
   const stdin = process.stdin;
   const out = process.stdout;
 
@@ -185,6 +188,16 @@ export function readLine(prompt: string, opts: { suggest?: Suggest; history?: st
     };
 
     const onKey = (str: string | undefined, key: Key | undefined) => {
+      if (key?.ctrl && key.name === "o" && opts.onCtrlO) {
+        stdin.off("keypress", onKey);
+        void opts.onCtrlO().then(() => {
+          stdin.setRawMode(true);
+          stdin.resume();
+          stdin.on("keypress", onKey);
+          render();
+        });
+        return;
+      }
       const r = reduce(state, str, key ?? { sequence: str }, opts.suggest);
       state = r.state;
       if (r.done) return finish(r.done.kind === "submit" ? r.done.line : null);
@@ -196,4 +209,23 @@ export function readLine(prompt: string, opts: { suggest?: Suggest; history?: st
     stdin.on("keypress", onKey);
     render();
   });
+}
+
+/** Keys while the agent works (raw stdin, nothing echoed). Returns the function that stops listening. */
+export function listenKeys(onKey: (key: Key) => void): () => void {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) return () => {};
+  if (!keypressReady) {
+    emitKeypressEvents(stdin);
+    keypressReady = true;
+  }
+  const handler = (_str: string | undefined, key: Key | undefined) => key && onKey(key);
+  stdin.setRawMode(true);
+  stdin.resume();
+  stdin.on("keypress", handler);
+  return () => {
+    stdin.off("keypress", handler);
+    stdin.setRawMode(false);
+    stdin.pause();
+  };
 }

@@ -1,4 +1,3 @@
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { ApprovalRequest, Mode, TurnResult } from "@zeta/core";
 
 export const MODES: Mode[] = ["chat", "assistant", "coding-discovery", "coding-edit", "background"];
@@ -57,14 +56,4 @@ export function resultLine(r: TurnResult, totalUsd: number, guarded: boolean): s
   if (r.reason) parts.push(r.reason);
   if (guarded) parts.push("guarded");
   return `[${parts.join(" · ")}]`;
-}
-
-/** Progress line for a tool call the model makes, or undefined. */
-export function progressLines(msg: SDKMessage): string[] {
-  if (msg.type !== "assistant") return [];
-  const lines: string[] = [];
-  for (const block of msg.message.content) {
-    if (block.type === "tool_use") lines.push(`→ ${block.name} ${short(block.input, 120)}`);
-  }
-  return lines;
 }

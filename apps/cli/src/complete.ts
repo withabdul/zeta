@@ -35,6 +35,7 @@ export const HELP = [
   ...COMMANDS.map((c) => `  ${paint(`/${c.name}${c.args ? ` ${c.args}` : ""}`.padEnd(14), "accent")}${c.detail}`),
   `${paint("Modes:", "section")} ${MODES.join(", ")}`,
   paint("Type @ to attach a file, / for commands. Tab or Enter accepts a hint, Esc hides it.", "muted"),
+  paint("Ctrl+O shows the tool calls with their full output, also while the agent works.", "muted"),
 ].join("\n");
 
 const MAX_ITEMS = 8;
