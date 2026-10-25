@@ -36,6 +36,13 @@ describe("suggest", () => {
     expect(labels("/mode cod")).toEqual(["coding-discovery", "coding-edit"]);
   });
 
+  test("models after /model, from the loaded list", () => {
+    const models = [{ value: "default" }, { value: "sonnet", detail: "Sonnet" }, { value: "opus" }];
+    expect(suggest("/model so", 9, dir, { model: models })?.items).toEqual([{ value: "sonnet", label: "sonnet", detail: "Sonnet" }]);
+    expect(suggest("/model ", 7, dir)).toBeUndefined();
+    expect(suggest("/effort h", 9, dir, { effort: ["default", "low", "high", "xhigh"] })?.items.map((i) => i.value)).toEqual(["high", "xhigh"]);
+  });
+
   test("files: directories first, hidden and node_modules only on request", () => {
     expect(labels("@")).toEqual(["src/", "big.txt", "bin.dat"]);
     expect(labels("@src/")).toEqual(["src/core/", "src/config.ts"]);
@@ -62,7 +69,7 @@ describe("editor reduce", () => {
     expect(s.list?.items.length).toBeGreaterThan(1);
     s = key(s, { name: "down" }).state;
     s = key(s, { name: "tab" }).state;
-    expect(s.buffer).toBe("/new ");
+    expect(s.buffer).toBe("/model ");
   });
 
   test("enter on a command without args submits it", () => {
@@ -75,6 +82,11 @@ describe("editor reduce", () => {
     expect(r.done).toBeUndefined();
     expect(r.state.buffer).toBe("/mode ");
     expect(r.state.list?.items[0]?.label).toBe("chat");
+  });
+
+  test("enter on a fully typed command with args submits it without args", () => {
+    const r = key(type(initialState(), "/model"), { name: "return" });
+    expect(r.done).toEqual({ kind: "submit", line: "/model" });
   });
 
   test("enter on a file inserts it; next enter submits", () => {
