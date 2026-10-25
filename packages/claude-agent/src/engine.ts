@@ -24,6 +24,8 @@ export interface AgentSdkEngineOptions {
   systemAppend?: string;
   builtinTools?: string[];
   limits?: Limits;
+  /** Sees every SDK message, for progress output. */
+  onMessage?: (msg: SDKMessage) => void;
   /** Test seam. */
   queryFn?: typeof query;
 }
@@ -71,6 +73,7 @@ export class AgentSdkEngine implements Engine {
     let final: TurnResult | undefined;
     try {
       for await (const msg of (this.o.queryFn ?? query)({ prompt: userText, options })) {
+        this.o.onMessage?.(msg);
         final = this.handle(s, msg) ?? final;
       }
     } catch (e) {
