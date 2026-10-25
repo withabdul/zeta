@@ -27,3 +27,12 @@ bun test
 bun run typecheck
 bun run zeta -- --mode coding-edit   # REPL; options: --mode, --model, --cwd
 ```
+
+### Global `zeta` command
+
+```sh
+cd apps/cli && bun link   # once; adds `zeta` to ~/.bun/bin
+zeta --mode coding-edit   # from any directory; uses --cwd = current directory
+```
+
+The link points to the source, so changes are live. Remove with `bun unlink` in `apps/cli`.

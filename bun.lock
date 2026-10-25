@@ -10,7 +10,7 @@
       },
     },
     "apps/cli": {
-      "name": "@zeta/cli",
+      "name": "@withabdul/zeta",
       "version": "0.0.0",
       "bin": {
         "zeta": "src/index.ts",
@@ -104,9 +104,9 @@
 
     "@types/node": ["@types/node@26.6.5", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-uMzsv9stDdofIZBx4UGh4Z9ZgXnGC9seRDscilBcTHAeOFk67MZg/k9bWVfO+bk4qZmG+l52hRnLwUiH2LnJTg=="],
 
-    "@zeta/claude-agent": ["@zeta/claude-agent@workspace:packages/claude-agent"],
+    "@withabdul/zeta": ["@withabdul/zeta@workspace:apps/cli"],
 
-    "@zeta/cli": ["@zeta/cli@workspace:apps/cli"],
+    "@zeta/claude-agent": ["@zeta/claude-agent@workspace:packages/claude-agent"],
 
     "@zeta/core": ["@zeta/core@workspace:packages/core"],
 
