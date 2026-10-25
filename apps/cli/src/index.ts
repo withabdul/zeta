@@ -6,13 +6,14 @@ import { globTool } from "@zeta/tools";
 import { attachMentions } from "./attach";
 import { HELP, suggest } from "./complete";
 import { loadConfig, saveConfig } from "./config";
-import { listenKeys, readLine } from "./editor";
+import { liveInput, readLine, type LiveInput } from "./editor";
 import { approvalText, MODES, parseCommand, resultLine } from "./format";
 import { renderMarkdown } from "./markdown";
 import { openModelPicker } from "./model-picker";
 import { loadCatalog } from "./models-dev";
 import { anthropicProvider, closestEffort, effortKey, isEffort, type Effort, type Provider, type ProviderModel } from "./providers";
 import { loadKeys } from "./secrets";
+import { syncTerminalOutput } from "./term";
 import { paint } from "./theme";
 import { callLine, doneLine, ToolLog } from "./tool-log";
 import { closeTranscript, openTranscript, say, transcriptOpen } from "./transcript";
@@ -39,33 +40,86 @@ const err = (t: string) => paint(t, "err");
 /** "label: value" with the value in the accent color. */
 const info = (label: string, value: string) => `${dim(`${label}:`)} ${paint(value, "accent")}`;
 
+syncTerminalOutput();
+
 const tools = new ToolLog();
+
+/** The input line while a turn runs; undefined between turns. */
+let live: LiveInput | undefined;
+/** Prints above the input line while a turn runs. */
+const show = (text: string) => (transcriptOpen() || !live ? say(text) : live.print(text));
+
 /** Resolves when the Ctrl+O transcript closes; undefined while it is not open. */
 let viewing: Promise<void> | undefined;
-const showTranscript = () => (viewing ??= openTranscript(tools).finally(() => (viewing = undefined)));
-
-/** Keys while a turn runs: Ctrl+O opens the transcript, Ctrl+C ends Zeta as before. */
-let stopKeys: (() => void) | undefined;
-const turnKeys = () =>
-  listenKeys((key) => {
-    if (transcriptOpen() || !key.ctrl) return;
-    if (key.name === "o") void showTranscript();
-    if (key.name === "c") {
-      process.stdin.setRawMode(false);
-      process.exit(130);
-    }
-  });
+const showTranscript = () => {
+  if (viewing) return viewing;
+  // The transcript reads the keys itself; the input line comes back when it closes.
+  const input = live;
+  input?.pause();
+  return (viewing = openTranscript(tools).finally(() => {
+    viewing = undefined;
+    input?.resume();
+  }));
+};
 
 async function approve(r: ApprovalRequest): Promise<boolean> {
   // The prompt needs the normal screen and its own keys.
   closeTranscript();
-  const inTurn = stopKeys !== undefined;
-  stopKeys?.();
+  const input = live;
+  input?.pause();
   const [head, ...rest] = approvalText(r).split("\n");
   console.log([paint(`⚠ ${head}`, "warn"), ...rest].join("\n"));
   const answer = await readLine(paint("allow? [y/N] ", "warn"));
-  if (inTurn) stopKeys = turnKeys();
+  input?.resume();
   return /^y(es)?$/i.test(answer?.trim() ?? "");
+}
+
+const config = loadConfig();
+
+// Messages typed while the agent works. Steer: in after the next tool call. Queue: after the agent stops.
+let steerOn = config.steer ?? true;
+/** Steer messages that the engine has not taken yet. What is left when the turn ends runs next. */
+const steered: string[] = [];
+/** Lines that run after the turn, in order, as if the owner typed them. */
+const queued: string[] = [];
+
+function inputStatus(): string {
+  const parts = [steerOn ? "steer on · Enter steers" : "steer off · Enter queues"];
+  if (steered.length) parts.push(`${steered.length} steer waiting`);
+  if (queued.length) parts.push(`${queued.length} queued`);
+  return parts.join(" · ");
+}
+const updateStatus = () => live?.setStatus(inputStatus());
+
+function takeSteer(): string[] {
+  const texts = steered.splice(0);
+  if (texts.length) {
+    show(dim(`↳ steer sent to the agent (${texts.length})`));
+    updateStatus();
+  }
+  return texts;
+}
+
+function setSteer(on: boolean | undefined, error?: string) {
+  if (error) show(err(error));
+  else if (on !== undefined) {
+    steerOn = on;
+    saveConfig({ steer: on });
+  }
+  show(info("steer", steerOn ? "on" : "off"));
+  updateStatus();
+}
+
+function queueCommand(text: string | undefined) {
+  if (text === "clear") {
+    queued.length = 0;
+    show(info("queue", "empty"));
+  } else if (text) {
+    queued.push(text);
+    show(dim(`↳ queued: ${text}`));
+  } else if (!queued.length) show(info("queue", "empty"));
+  else show([dim("queue:"), ...queued.map((q, i) => `  ${dim(`${i + 1}.`)} ${q}`)].join("\n"));
+  updateStatus();
 }
 
 /** The assistant wrote text in this turn, so its final text is on screen already. */
@@ -73,7 +127,6 @@ let turnText = false;
 /** The last call line on screen, to know when a result line must name its call. */
 let lastCall: string | undefined;
 
-const config = loadConfig();
 const keys = loadKeys();
 const registry = new ToolRegistry().register(globTool);
 const policy = new PolicyEngine();
@@ -84,17 +137,18 @@ const engine = new AgentSdkEngine({
   approve,
   model: values.model ?? config.model,
   apiKey: keys.anthropic,
+  steer: takeSteer,
   onMessage: (msg) => {
     for (const e of tools.add(msg)) {
       if (e.kind === "text") {
         turnText = true;
         lastCall = undefined;
-        say(renderMarkdown(e.text));
+        show(renderMarkdown(e.text));
       } else if (e.kind === "call") {
         lastCall = e.call.id;
-        say(callLine(e.call));
+        show(callLine(e.call));
       } else {
-        say(doneLine(e.call, e.call.id !== lastCall));
+        show(doneLine(e.call, e.call.id !== lastCall));
         lastCall = undefined;
       }
     }
@@ -172,26 +226,87 @@ if (process.stdout.isTTY) {
   console.log(`zeta ${version} · ${engine.name} · model ${provider.id}/${engine.model ?? "default"} · mode ${session.mode} · ${session.cwd}`);
 }
 
-while (true) {
-  const line = await readLine(paint("❯ ", "accent"), {
-    suggest: (b, c) => {
-      if (/^\/(model|effort)\s/.test(b)) hintsLoading ??= loadModels();
-      const levels = findModel(models)?.effort;
-      return suggest(b, c, session.cwd, {
-        model: models.map((m) => ({ value: m.value, detail: m.label })),
-        effort: levels?.length ? ["default", ...levels] : [],
-      });
-    },
-    history,
-    onCtrlO: showTranscript,
+const PROMPT = paint("❯ ", "accent");
+
+const hints = (b: string, c: number) => {
+  if (/^\/(model|effort)\s/.test(b)) hintsLoading ??= loadModels();
+  const levels = findModel(models)?.effort;
+  return suggest(b, c, session.cwd, {
+    model: models.map((m) => ({ value: m.value, detail: m.label })),
+    effort: levels?.length ? ["default", ...levels] : [],
   });
-  if (line === null) break;
+};
+
+const remember = (line: string) => {
   if (line.trim() && history.at(-1) !== line) history.push(line);
+};
+
+/** A line the owner sends while the agent works. */
+function duringTurn(line: string) {
+  remember(line);
+  const cmd = parseCommand(line);
+  switch (cmd.kind) {
+    case "empty":
+      return;
+    case "exit":
+      live?.close();
+      process.exit(0);
+    case "prompt":
+      if (steerOn) {
+        steered.push(cmd.text);
+        show(dim(`↳ steer: ${cmd.text}`));
+        updateStatus();
+      } else queueCommand(cmd.text);
+      return;
+    case "queue":
+      return queueCommand(cmd.text);
+    case "steer":
+      return setSteer(cmd.on, cmd.error);
+    case "help":
+      return show(HELP);
+    case "cost":
+      return show(`${dim("session cost:")} ${paint(`$${totalUsd.toFixed(4)}`, "price")}`);
+    case "unknown":
+      return show(err(`unknown command: /${cmd.name}`));
+    default:
+      show(err(`/${cmd.kind} waits until the agent stops. Use /queue /${cmd.kind} to run it then.`));
+  }
+}
+
+/** The next line that runs without the owner: steer messages the agent did not take, then the queue. */
+function nextAuto(): { line: string; from: string } | undefined {
+  if (steered.length) return { line: steered.splice(0).join("\n\n"), from: "steer" };
+  const line = queued.shift();
+  return line === undefined ? undefined : { line, from: "queued" };
+}
+
+/** Text typed while the agent worked and not sent; it comes back in the next prompt. */
+let draft = "";
+
+while (true) {
+  let line: string | null;
+  const auto = nextAuto();
+  if (auto) {
+    line = auto.line;
+    console.log(`${PROMPT}${line} ${dim(`(${auto.from})`)}`);
+  } else {
+    line = await readLine(PROMPT, { suggest: hints, history, initial: draft, onCtrlO: showTranscript });
+    draft = "";
+    if (line === null) break;
+    remember(line);
+  }
 
   const cmd = parseCommand(line);
   if (cmd.kind === "exit") break;
   switch (cmd.kind) {
     case "empty":
+      continue;
+    case "queue":
+      // Nothing runs now, so a queued line runs at once.
+      queueCommand(cmd.text);
+      continue;
+    case "steer":
+      setSteer(cmd.on, cmd.error);
       continue;
     case "help":
       console.log(HELP);
@@ -259,12 +374,26 @@ while (true) {
       notes.forEach((n) => console.log(dim(n)));
       turnText = false;
       lastCall = undefined;
-      stopKeys = turnKeys();
+      live = liveInput(PROMPT, {
+        suggest: hints,
+        history,
+        onSubmit: duringTurn,
+        onEof: () => {
+          live?.close();
+          process.exit(130);
+        },
+        onKey: (key) => {
+          if (!(key.ctrl && key.name === "o")) return false;
+          void showTranscript();
+          return true;
+        },
+      });
+      updateStatus();
       const r = await engine.runTurn(s, prompt);
       // An open transcript keeps the keys until the owner closes it.
       await viewing;
-      stopKeys?.();
-      stopKeys = undefined;
+      draft = live.close();
+      live = undefined;
       totalUsd += r.costUsd;
       if (r.text && !turnText) console.log(renderMarkdown(r.text));
       console.log(paint(resultLine(r, totalUsd, s.guarded), r.status === "done" ? "muted" : "err"));

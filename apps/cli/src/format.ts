@@ -7,6 +7,8 @@ export type Command =
   | { kind: "mode"; mode?: Mode; error?: string }
   | { kind: "model"; model?: string }
   | { kind: "effort"; effort?: string }
+  | { kind: "queue"; text?: string }
+  | { kind: "steer"; on?: boolean; error?: string }
   | { kind: "new" }
   | { kind: "cost" }
   | { kind: "help" }
@@ -27,12 +29,21 @@ export function parseCommand(line: string): Command {
       return arg === undefined ? { kind: "model" } : { kind: "model", model: arg };
     case "effort":
       return arg === undefined ? { kind: "effort" } : { kind: "effort", effort: arg };
+    case "queue": {
+      // The full rest of the line, not only the first word.
+      const rest = text.slice(1 + name.length).trim();
+      return rest ? { kind: "queue", text: rest } : { kind: "queue" };
+    }
+    case "steer":
+      if (arg === undefined) return { kind: "steer" };
+      return arg === "on" || arg === "off" ? { kind: "steer", on: arg === "on" } : { kind: "steer", error: "use /steer on or /steer off" };
     case "new":
     case "cost":
     case "help":
     case "exit":
       return { kind: name };
     case "quit":
+    case "q":
       return { kind: "exit" };
     default:
       return { kind: "unknown", name };

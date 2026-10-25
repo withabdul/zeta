@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { query } from "@anthropic-ai/claude-agent-sdk";
 import { OutputStore, PolicyEngine, Session, ToolRegistry, type ApprovalRequest } from "@zeta/core";
 import * as z from "zod";
-import { AgentSdkEngine, CORE_PROMPT, contextBlock, MODE_PROMPTS, policyBridge } from "../src";
+import { AgentSdkEngine, CORE_PROMPT, contextBlock, MODE_PROMPTS, policyBridge, steerHook } from "../src";
 
 const registry = new ToolRegistry().register({
   name: "send_message",
@@ -62,6 +62,20 @@ describe("policyBridge", () => {
     const r = await b.canUseTool("Bash", { command: "cat .env" }, { signal, toolUseID: "t9" } as never);
     expect(r?.behavior).toBe("allow");
     expect(approvals).toHaveLength(1);
+  });
+});
+
+describe("steerHook", () => {
+  const post = { hook_event_name: "PostToolUse", tool_name: "Read", tool_input: {}, tool_response: "", tool_use_id: "t1" } as never;
+
+  test("gives the waiting messages to the model once and keeps them in history", async () => {
+    const session = new Session("s1", "assistant", process.cwd());
+    const waiting = ["use bun, not npm", "skip the tests"];
+    const hook = steerHook(() => waiting.splice(0), session);
+    const out = (await hook(post, "t1", { signal })) as { hookSpecificOutput: { additionalContext: string } };
+    expect(out.hookSpecificOutput.additionalContext).toContain("use bun, not npm\n\nskip the tests");
+    expect(session.history.map((m) => m.content)).toEqual(["use bun, not npm", "skip the tests"]);
+    expect(await hook(post, "t2", { signal })).toEqual({});
   });
 });
 

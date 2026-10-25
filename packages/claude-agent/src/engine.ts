@@ -1,4 +1,13 @@
-import { query, type AccountInfo, type EffortLevel, type ModelInfo, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  query,
+  type AccountInfo,
+  type EffortLevel,
+  type HookCallback,
+  type ModelInfo,
+  type Options,
+  type SDKMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import {
   limitsFor,
   type ApprovalRequest,
@@ -29,6 +38,8 @@ export interface AgentSdkEngineOptions {
   systemPrompt?: string;
   builtinTools?: string[];
   limits?: Limits;
+  /** Messages the owner sent while the turn runs (steer). Taken after each tool call and given to the model. */
+  steer?: () => string[];
   /** Sees every SDK message, for progress output. */
   onMessage?: (msg: SDKMessage) => void;
   /** Test seam. */
@@ -43,6 +54,21 @@ function childEnv(apiKey?: string): Record<string, string | undefined> {
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     CLAUDE_AGENT_SDK_CLIENT_APP: "zeta/0.0.0",
+  };
+}
+
+/** PostToolUse hook that gives the steer messages to the model with the tool result. */
+export function steerHook(take: () => string[], s: Session): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== "PostToolUse") return {};
+    const texts = take();
+    if (!texts.length) return {};
+    for (const content of texts) s.history.push({ role: "user", content });
+    const additionalContext = [
+      "The owner sent this message while you worked. Read it now and change your work if it asks you to:",
+      ...texts,
+    ].join("\n\n");
+    return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } };
   };
 }
 
@@ -120,7 +146,7 @@ export class AgentSdkEngine implements Engine {
       canUseTool: bridge.canUseTool,
       hooks: {
         PreToolUse: [{ hooks: [bridge.preToolUse] }],
-        PostToolUse: [{ hooks: [bridge.postToolUse] }],
+        PostToolUse: [{ hooks: [bridge.postToolUse, ...(this.o.steer ? [steerHook(this.o.steer, s)] : [])] }],
       },
       maxTurns: limits.maxSteps,
       maxBudgetUsd: limits.maxCostUsd,

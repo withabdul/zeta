@@ -24,18 +24,22 @@ export const COMMANDS: { name: string; args?: string; detail: string }[] = [
   { name: "mode", args: "[name]", detail: "show or set the mode" },
   { name: "model", args: "[name]", detail: "select or set the model" },
   { name: "effort", args: "[level]", detail: "show or set the effort of the model" },
+  { name: "queue", args: "[text|clear]", detail: "send a message after the agent stops; no text shows the queue" },
+  { name: "steer", args: "[on|off]", detail: "messages typed while the agent works go in after its next tool call" },
   { name: "new", detail: "start a new session" },
   { name: "cost", detail: "show the session cost" },
   { name: "help", detail: "show the commands" },
   { name: "exit", detail: "stop" },
+  { name: "q", detail: "stop" },
 ];
 
 export const HELP = [
   paint("Commands:", "section"),
-  ...COMMANDS.map((c) => `  ${paint(`/${c.name}${c.args ? ` ${c.args}` : ""}`.padEnd(14), "accent")}${c.detail}`),
+  ...COMMANDS.map((c) => `  ${paint(`/${c.name}${c.args ? ` ${c.args}` : ""}`.padEnd(20), "accent")}${c.detail}`),
   `${paint("Modes:", "section")} ${MODES.join(", ")}`,
   paint("Type @ to attach a file, / for commands. Tab or Enter accepts a hint, Esc hides it.", "muted"),
   paint("Ctrl+O shows the tool calls with their full output, also while the agent works.", "muted"),
+  paint("While the agent works you can type: with steer on, Enter steers; with steer off, Enter queues.", "muted"),
 ].join("\n");
 
 const MAX_ITEMS = 8;
@@ -78,9 +82,11 @@ export function activeToken(buffer: string, cursor: number) {
 
 function rank<T>(items: T[], key: (t: T) => string, query: string): T[] {
   const q = query.toLowerCase();
-  const starts = items.filter((t) => key(t).toLowerCase().startsWith(q));
+  // An exact name comes first, so "/q" runs /q and not /queue.
+  const exact = items.filter((t) => q !== "" && key(t).toLowerCase() === q);
+  const starts = items.filter((t) => !exact.includes(t) && key(t).toLowerCase().startsWith(q));
   const contains = items.filter((t) => !key(t).toLowerCase().startsWith(q) && key(t).toLowerCase().includes(q));
-  return [...starts, ...contains];
+  return [...exact, ...starts, ...contains];
 }
 
 export function commandItems(query: string): Suggestion[] {
@@ -135,13 +141,14 @@ export interface ArgChoices {
 
 function argItems(command: string, query: string, choices: ArgChoices): Suggestion[] {
   if (command === "mode") return rank(MODES, (m) => m, query).map((m) => ({ value: m, label: m }));
+  if (command === "steer") return rank(["on", "off"], (v) => v, query).map((v) => ({ value: v, label: v }));
   if (command === "effort") return rank(choices.effort ?? [], (e) => e, query).map((e) => ({ value: e, label: e }));
   return rank(choices.model ?? [], (m) => m.value, query).map((m) => ({ value: m.value, label: m.value, detail: m.detail }));
 }
 
 /** Suggestions for the buffer at the cursor, or undefined when there is nothing to show. */
 export function suggest(buffer: string, cursor: number, cwd: string, choices: ArgChoices = {}): Suggestions | undefined {
-  const arg = /^\/(mode|model|effort)\s+(\S*)$/.exec(buffer.slice(0, cursor));
+  const arg = /^\/(mode|model|effort|steer)\s+(\S*)$/.exec(buffer.slice(0, cursor));
   if (arg) {
     const items = argItems(arg[1]!, arg[2]!, choices);
     const start = cursor - arg[2]!.length;

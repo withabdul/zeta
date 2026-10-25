@@ -11,6 +11,8 @@ export interface CliConfig {
   model?: string;
   /** Effort per model, keyed "provider/model". A missing key = the model default. */
   efforts?: Record<string, string>;
+  /** Messages typed while the agent works go in after its next tool call. Undefined = on. */
+  steer?: boolean;
 }
 
 export const CONFIG_PATH = join(homedir(), ".zeta", "config.json");

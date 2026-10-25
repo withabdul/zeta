@@ -1,3 +1,4 @@
+import { safeKeys } from "./editor";
 import { short } from "./format";
 import { paint, stripAnsi } from "./theme";
 import { resultSummary, toolName, toolSummary, type ToolCall, type ToolLog } from "./tool-log";
@@ -228,14 +229,14 @@ export function openTranscript(log: ToolLog): Promise<void> {
       lines.forEach((l) => console.log(l));
       done();
     };
-    const onData = (data: Buffer | string) => {
+    const onData = safeKeys((data: Buffer | string) => {
       for (const input of parseInput(data.toString())) {
         const r = reduceTranscript(state, input, log.calls, ...size());
         state = r.state;
         if (r.close) return finish();
       }
       render();
-    };
+    });
     const unsubscribe = log.subscribe(render);
     closeOpen = finish;
 

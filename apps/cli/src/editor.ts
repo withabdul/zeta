@@ -136,10 +136,76 @@ export function listLines(s: EditorState, columns: number): string[] {
 let keypressReady = false;
 let pipedLines: AsyncIterator<string> | undefined;
 
+/**
+ * A keypress listener that cannot throw. In Bun, one error in a keypress listener stops the key decoder
+ * of stdin for good: no key comes after it, also not Ctrl+C.
+ */
+export function safeKeys<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    try {
+      fn(...args);
+    } catch (e) {
+      console.error(paint(`key error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`, "err"));
+    }
+  };
+}
+
+/**
+ * Once raw mode is on, it stays on until Zeta stops. On Windows, a key that comes while raw mode is off
+ * starts a line read, and that read waits for Enter also after raw mode is on again: no key comes before it.
+ */
+function keypressEvents() {
+  if (keypressReady) return;
+  emitKeypressEvents(process.stdin);
+  process.on("exit", () => process.stdin.isTTY && process.stdin.setRawMode(false));
+  keypressReady = true;
+}
+
+/** Draws rows above the input, the prompt, the buffer and rows under them, over what it drew before. */
+function inputScreen(prompt: string) {
+  const out = process.stdout;
+  const promptWidth = stripAnsi(prompt).length;
+  /** Rows from the first drawn row to the cursor. */
+  let cursorRow = 0;
+  const home = () => `${ESC}?25l\r${cursorRow > 0 ? `${ESC}${cursorRow}A` : ""}${ESC}J`;
+
+  return {
+    /** final: no rows under the input, cursor at the end of the line. Rows above must fit on one screen row each. */
+    draw(state: EditorState, below: (cols: number) => string[], final = false, above: string[] = []) {
+      const cols = out.columns || 80;
+      const lines = final ? [] : below(cols);
+      let w = home();
+      for (const l of above) w += `${l}\n`;
+      w += `${prompt}${state.buffer}`;
+      const endRow = Math.floor((promptWidth + state.buffer.length) / cols);
+      for (const l of lines) w += `\n${l}`;
+      const target = promptWidth + (final ? state.buffer.length : state.cursor);
+      const targetRow = Math.floor(target / cols);
+      const up = endRow + lines.length - targetRow;
+      if (up > 0) w += `${ESC}${up}A`;
+      w += `${ESC}${(target % cols) + 1}G${ESC}?25h`;
+      cursorRow = above.length + targetRow;
+      out.write(w);
+    },
+    /** Removes what it drew. The cursor stays at the start of that row. */
+    erase() {
+      out.write(`${home()}${ESC}?25h`);
+      cursorRow = 0;
+    },
+  };
+}
+
 /** Reads one line. Resolves null on Ctrl+D, or Ctrl+C on an empty line. */
 export function readLine(
   prompt: string,
-  opts: { suggest?: Suggest; history?: string[]; /** Ctrl+O; the line comes back when it resolves. */ onCtrlO?: () => Promise<void> } = {},
+  opts: {
+    suggest?: Suggest;
+    history?: string[];
+    /** Text already in the buffer. */
+    initial?: string;
+    /** Ctrl+O; the line comes back when it resolves. */
+    onCtrlO?: () => Promise<void>;
+  } = {},
 ): Promise<string | null> {
   const stdin = process.stdin;
   const out = process.stdout;
@@ -151,43 +217,24 @@ export function readLine(
     return pipedLines.next().then((r) => (r.done ? null : r.value));
   }
 
-  if (!keypressReady) {
-    emitKeypressEvents(stdin);
-    keypressReady = true;
-  }
+  keypressEvents();
 
   return new Promise((done) => {
-    let state = initialState(opts.history);
-    let cursorRow = 0;
-    const promptWidth = stripAnsi(prompt).length;
-
-    const render = (final = false) => {
-      const cols = out.columns || 80;
-      const lines = final ? [] : listLines(state, cols);
-      let w = `${ESC}?25l\r`;
-      if (cursorRow > 0) w += `${ESC}${cursorRow}A`;
-      w += `${ESC}J${prompt}${state.buffer}`;
-      const endRow = Math.floor((promptWidth + state.buffer.length) / cols);
-      for (const l of lines) w += `\n${l}`;
-      const target = promptWidth + (final ? state.buffer.length : state.cursor);
-      const targetRow = Math.floor(target / cols);
-      const up = endRow + lines.length - targetRow;
-      if (up > 0) w += `${ESC}${up}A`;
-      w += `${ESC}${(target % cols) + 1}G${ESC}?25h`;
-      cursorRow = targetRow;
-      out.write(w);
-    };
+    const initial = opts.initial ?? "";
+    let state: EditorState = { ...initialState(opts.history), buffer: initial, cursor: initial.length };
+    const screen = inputScreen(prompt);
+    const render = (final = false) => screen.draw(state, (cols) => listLines(state, cols), final);
 
     const finish = (result: string | null) => {
       render(true);
       out.write("\n");
       stdin.off("keypress", onKey);
-      stdin.setRawMode(false);
+      // Raw mode stays on (see keypressEvents); paused, the keys wait for the next reader.
       stdin.pause();
       done(result);
     };
 
-    const onKey = (str: string | undefined, key: Key | undefined) => {
+    const onKey = safeKeys((str: string | undefined, key: Key | undefined) => {
       if (key?.ctrl && key.name === "o" && opts.onCtrlO) {
         stdin.off("keypress", onKey);
         void opts.onCtrlO().then(() => {
@@ -202,7 +249,7 @@ export function readLine(
       state = r.state;
       if (r.done) return finish(r.done.kind === "submit" ? r.done.line : null);
       render();
-    };
+    });
 
     stdin.setRawMode(true);
     stdin.resume();
@@ -211,21 +258,115 @@ export function readLine(
   });
 }
 
-/** Keys while the agent works (raw stdin, nothing echoed). Returns the function that stops listening. */
-export function listenKeys(onKey: (key: Key) => void): () => void {
+/** An input line that stays at the bottom while the agent works. Output prints above it. */
+export interface LiveInput {
+  /** Prints text above the input line. */
+  print(text: string): void;
+  /** Sets the line under the input, for example "steer on · 1 queued". */
+  setStatus(text: string): void;
+  /** Hides the input and stops reading keys, for a prompt or a full screen. Calls nest: each pause needs a resume. */
+  pause(): void;
+  resume(): void;
+  /** Hides the input for good. Returns the text that was typed and not sent. */
+  close(): string;
+}
+
+const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const SPINNER_MS = 100;
+
+/** The row above the input while the agent works, at ms after the start. */
+export function workingLine(ms: number): string {
+  const frame = SPINNER[Math.floor(ms / SPINNER_MS) % SPINNER.length];
+  return `${paint(frame!, "accent")} ${paint("working…", "accent")} ${paint(`${Math.floor(ms / 1000)}s · ctrl+o tool calls`, "muted")}`;
+}
+
+export function liveInput(
+  prompt: string,
+  opts: {
+    suggest?: Suggest;
+    history?: string[];
+    onSubmit: (line: string) => void;
+    /** Ctrl+D, or Ctrl+C on an empty line. */
+    onEof: () => void;
+    /** Sees each key first; true = handled, the editor ignores it. */
+    onKey?: (key: Key) => boolean;
+  },
+): LiveInput {
   const stdin = process.stdin;
-  if (!stdin.isTTY) return () => {};
-  if (!keypressReady) {
-    emitKeypressEvents(stdin);
-    keypressReady = true;
+  if (!stdin.isTTY) {
+    return { print: (text) => console.log(text), setStatus: () => {}, pause: () => {}, resume: () => {}, close: () => "" };
   }
-  const handler = (_str: string | undefined, key: Key | undefined) => key && onKey(key);
-  stdin.setRawMode(true);
-  stdin.resume();
-  stdin.on("keypress", handler);
-  return () => {
-    stdin.off("keypress", handler);
-    stdin.setRawMode(false);
-    stdin.pause();
+  keypressEvents();
+
+  let state = initialState(opts.history);
+  let status = "";
+  let paused = 0;
+  let closed = false;
+  const started = Date.now();
+  const screen = inputScreen(prompt);
+  const below = (cols: number) => [...(status ? [paint(Bun.sliceAnsi(status, 0, cols - 1), "muted")] : []), ...listLines(state, cols)];
+  const render = () => {
+    if (paused || closed) return;
+    const cols = process.stdout.columns || 80;
+    screen.draw(state, below, false, [Bun.sliceAnsi(workingLine(Date.now() - started), 0, cols - 1)]);
+  };
+  // Moves the spinner and the time.
+  const timer = setInterval(render, SPINNER_MS);
+
+  const onKeypress = safeKeys((str: string | undefined, key: Key | undefined) => {
+    const k = key ?? { sequence: str };
+    if (opts.onKey?.(k)) return;
+    const r = reduce(state, str, k, opts.suggest);
+    state = r.state;
+    if (r.done?.kind === "eof") return opts.onEof();
+    if (r.done) {
+      // Empty first, so the owner's line does not show again while onSubmit prints.
+      state = initialState(opts.history);
+      opts.onSubmit(r.done.line);
+      // onSubmit can add the line to history.
+      state = initialState(opts.history);
+    }
+    render();
+  });
+  const listen = () => {
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on("keypress", onKeypress);
+  };
+  /** release: stop reading (close). A pause keeps reading: the transcript or a prompt reads the keys next. */
+  const stop = (release: boolean) => {
+    screen.erase();
+    stdin.off("keypress", onKeypress);
+    if (release) stdin.pause();
+  };
+
+  listen();
+  render();
+  return {
+    print(text) {
+      if (paused || closed) return console.log(text);
+      screen.erase();
+      console.log(text);
+      render();
+    },
+    setStatus(text) {
+      status = text;
+      render();
+    },
+    pause() {
+      if (!closed && paused++ === 0) stop(false);
+    },
+    resume() {
+      if (closed || paused === 0 || --paused > 0) return;
+      listen();
+      render();
+    },
+    close() {
+      if (closed) return "";
+      clearInterval(timer);
+      if (!paused) stop(true);
+      closed = true;
+      return state.buffer;
+    },
   };
 }

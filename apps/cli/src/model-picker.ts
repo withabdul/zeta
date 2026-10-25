@@ -1,5 +1,5 @@
 import { emitKeypressEvents } from "node:readline";
-import type { Key } from "./editor";
+import { safeKeys, type Key } from "./editor";
 import type { Catalog, CatalogModel, Price } from "./models-dev";
 import { closestEffort, effortKey, type Effort, type Provider, type ProviderModel, type ProviderState } from "./providers";
 import { saveKey } from "./secrets";
@@ -482,7 +482,7 @@ export function openModelPicker(o: {
       stdin.off("keypress", onKey);
       out.off("resize", render);
       out.write(`${ESC}?25h${ESC}?1049l`);
-      stdin.setRawMode(false);
+      // Raw mode stays on until Zeta stops (editor.ts).
       stdin.pause();
       done(result);
     };
@@ -513,7 +513,7 @@ export function openModelPicker(o: {
       run(r.effect);
       render();
     }
-    const onKey = (str: string | undefined, key: Key | undefined) => dispatch({ type: "key", str, key: key ?? { sequence: str } });
+    const onKey = safeKeys((str: string | undefined, key: Key | undefined) => dispatch({ type: "key", str, key: key ?? { sequence: str } }));
 
     out.write(`${ESC}?1049h${ESC}?25l`);
     stdin.setRawMode(true);

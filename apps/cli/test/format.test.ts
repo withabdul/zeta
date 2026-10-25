@@ -17,8 +17,19 @@ describe("parseCommand", () => {
     expect(parseCommand("/effort high")).toEqual({ kind: "effort", effort: "high" });
   });
 
+  test("queue keeps the full text; steer takes on or off", () => {
+    expect(parseCommand("/queue")).toEqual({ kind: "queue" });
+    expect(parseCommand("/queue  run the tests then  commit ")).toEqual({ kind: "queue", text: "run the tests then  commit" });
+    expect(parseCommand("/steer")).toEqual({ kind: "steer" });
+    expect(parseCommand("/steer on")).toEqual({ kind: "steer", on: true });
+    expect(parseCommand("/steer off")).toEqual({ kind: "steer", on: false });
+    expect(parseCommand("/steer maybe").kind).toBe("steer");
+    expect(parseCommand("/steer maybe")).toHaveProperty("error");
+  });
+
   test("other commands", () => {
     expect(parseCommand("/quit")).toEqual({ kind: "exit" });
+    expect(parseCommand("/q")).toEqual({ kind: "exit" });
     expect(parseCommand("/cost")).toEqual({ kind: "cost" });
     expect(parseCommand("/foo")).toEqual({ kind: "unknown", name: "foo" });
   });

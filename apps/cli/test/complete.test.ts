@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attachMentions, ATTACH_LIMITS, mentions } from "../src/attach";
 import { activeToken, applySuggestion, suggest } from "../src/complete";
-import { initialState, reduce, type EditorState, type Key } from "../src/editor";
+import { initialState, reduce, workingLine, type EditorState, type Key } from "../src/editor";
+import { stripAnsi } from "../src/theme";
 
 let dir: string;
 
@@ -34,6 +35,11 @@ describe("suggest", () => {
     expect(labels("/")).toContain("/mode [name]");
     expect(labels("/ex")).toEqual(["/exit"]);
     expect(labels("/mode cod")).toEqual(["coding-discovery", "coding-edit"]);
+    expect(labels("/steer o")).toEqual(["on", "off"]);
+  });
+
+  test("an exact name comes first: /q is not /queue", () => {
+    expect(labels("/q")).toEqual(["/q", "/queue [text|clear]"]);
   });
 
   test("models after /model, from the loaded list", () => {
@@ -98,6 +104,11 @@ describe("editor reduce", () => {
     expect(r.state.list?.items[0]?.label).toBe("chat");
   });
 
+  test("enter on /q submits it", () => {
+    const r = key(type(initialState(), "/q"), { name: "return" });
+    expect(r.done).toEqual({ kind: "submit", line: "/q " });
+  });
+
   test("enter on a fully typed command with args submits it without args", () => {
     const r = key(type(initialState(), "/model"), { name: "return" });
     expect(r.done).toEqual({ kind: "submit", line: "/model" });
@@ -123,6 +134,11 @@ describe("editor reduce", () => {
     const r1 = key(s, { name: "c", ctrl: true });
     expect(r1.state.buffer).toBe("");
     expect(key(r1.state, { name: "c", ctrl: true }).done).toEqual({ kind: "eof" });
+  });
+
+  test("working line moves the spinner and counts seconds", () => {
+    expect(stripAnsi(workingLine(0))).toBe("⠋ working… 0s · ctrl+o tool calls");
+    expect(stripAnsi(workingLine(12_150))).toStartWith("⠙ working… 12s");
   });
 
   test("cursor edits", () => {
