@@ -142,6 +142,9 @@ export class AgentSdkEngine implements Engine, Completer {
    * the session is not saved. The SDK checks the answer against the schema.
    */
   async complete(req: CompleteRequest): Promise<CompleteResult> {
+    // The CLI validator does not know the draft 2020-12 meta-schema that z.toJSONSchema() puts in
+    // "$schema" and rejects the schema. The keyword has no effect on validation, so remove it.
+    const { $schema: _, ...schema } = req.schema;
     const options: Options = {
       cwd: process.cwd(),
       model: req.model,
@@ -150,7 +153,7 @@ export class AgentSdkEngine implements Engine, Completer {
       strictMcpConfig: true,
       tools: [],
       persistSession: false,
-      outputFormat: { type: "json_schema", schema: req.schema },
+      outputFormat: { type: "json_schema", schema },
       // Structured output may need a retry turn.
       maxTurns: COMPLETE_MAX_TURNS,
       maxBudgetUsd: COMPLETE_MAX_USD,

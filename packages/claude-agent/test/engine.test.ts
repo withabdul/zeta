@@ -161,6 +161,17 @@ describe("complete", () => {
     expect(calls[0]!.options.mcpServers).toBeUndefined();
   });
 
+  test("removes $schema, which the CLI validator rejects", async () => {
+    const calls: { options: { outputFormat: { schema: unknown } } }[] = [];
+    const queryFn = ((args: (typeof calls)[number]) => {
+      calls.push(args);
+      return fakeQuery([result({ structured_output: {} })])(args as never);
+    }) as unknown as typeof query;
+    const e = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn });
+    await e.complete({ ...req, schema: { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object" } });
+    expect(calls[0]!.options.outputFormat.schema).toEqual({ type: "object" });
+  });
+
   test("an error result or no structured output throws", async () => {
     await expect(engine([result({ subtype: "error_max_structured_output_retries" })]).complete(req)).rejects.toThrow("error_max_structured_output_retries");
     await expect(engine([result({})]).complete(req)).rejects.toThrow("no structured output");
