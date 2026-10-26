@@ -10,6 +10,8 @@ export interface ToolContext {
   cwd: string;
   mode: Mode;
   prefs: ReadonlyMap<string, string>;
+  /** Untrusted content is in the context (05). */
+  guarded: boolean;
 }
 
 export interface ToolOutput {

@@ -92,7 +92,7 @@ describe("globFiles", () => {
 });
 
 describe("globTool", () => {
-  const ctx = () => ({ cwd: dir, mode: "assistant" as const, prefs: new Map<string, string>() });
+  const ctx = () => ({ cwd: dir, mode: "assistant" as const, prefs: new Map<string, string>(), guarded: false });
 
   test("lists paths relative to the working directory", async () => {
     const r = await globTool.run({ pattern: "**/*.ts", path: "plain/sub" }, ctx());

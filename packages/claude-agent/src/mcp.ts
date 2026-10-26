@@ -17,7 +17,7 @@ export function zetaMcpServer(registry: ToolRegistry, session: Session, outputs:
     version: "0.0.0",
     tools: registry.all().map((spec) =>
       tool(spec.name, spec.description, shapeOf(spec), async (raw) => {
-        const ctx = { cwd: session.cwd, mode: session.mode, prefs: session.prefs };
+        const ctx = session.toolContext();
         const parsed = registry.parse(spec, raw, ctx);
         if (!parsed.ok) return { content: [{ type: "text" as const, text: parsed.error }], isError: true };
         const out = await spec.run(parsed.args, ctx);

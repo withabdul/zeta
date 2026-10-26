@@ -21,7 +21,7 @@ export async function checkTool(
   if (toolName.startsWith(MCP_PREFIX)) {
     const zetaSpec = deps.registry.get(toolName.slice(MCP_PREFIX.length));
     if (!zetaSpec) return { allow: false, reason: `unknown_tool: ${toolName}` };
-    const parsed = deps.registry.parse(zetaSpec, input, { cwd: session.cwd, mode: session.mode, prefs: session.prefs });
+    const parsed = deps.registry.parse(zetaSpec, input, session.toolContext());
     // Invalid args: let the handler return the validation error to the model.
     if (!parsed.ok) return { allow: true };
     spec = zetaSpec;

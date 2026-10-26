@@ -3,7 +3,7 @@ import { LoopGuard } from "./loop-guard";
 import type { PolicyEngine } from "./policy/engine";
 import type { Provider } from "./provider";
 import type { Session } from "./session";
-import type { ToolContext, ToolRegistry } from "./tools";
+import type { ToolRegistry } from "./tools";
 import type { ContextBlock, Message, ToolCall } from "./types";
 import { windowOutput, type OutputStore } from "./window";
 
@@ -92,7 +92,7 @@ async function executeCall(deps: LoopDeps, s: Session, call: ToolCall): Promise<
   const spec = deps.registry.get(call.name);
   if (!spec) return toolMessage(call, `unknown_tool: ${call.name}`, true);
 
-  const ctx: ToolContext = { cwd: s.cwd, mode: s.mode, prefs: s.prefs };
+  const ctx = s.toolContext();
   const parsed = deps.registry.parse(spec, call.args, ctx);
   if (!parsed.ok) return toolMessage(call, parsed.error, true);
 

@@ -1,3 +1,4 @@
+import type { ToolContext } from "./tools";
 import type { Message, Mode } from "./types";
 
 export class Session {
@@ -13,4 +14,8 @@ export class Session {
     readonly cwd: string,
     readonly prefs: Map<string, string> = new Map(),
   ) {}
+
+  toolContext(): ToolContext {
+    return { cwd: this.cwd, mode: this.mode, prefs: this.prefs, guarded: this.guarded };
+  }
 }
