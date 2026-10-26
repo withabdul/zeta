@@ -47,8 +47,8 @@ describe("model picker state", () => {
 
   test("enter picks the model; a number picks that row; esc cancels", () => {
     const s = run(initialPicker(rows, { provider: "anthropic" }), ready).state;
-    expect(run(s, key("down"), key("return")).effect).toEqual({ kind: "pick", choice: { provider: "anthropic", model: "sonnet" } });
-    expect(run(s, { type: "key", key: { sequence: "3" } }).effect).toEqual({ kind: "pick", choice: { provider: "anthropic", model: "opus" } });
+    expect(run(s, key("down"), key("return")).effect).toEqual({ kind: "pick", choice: { role: "default", provider: "anthropic", model: "sonnet" } });
+    expect(run(s, { type: "key", key: { sequence: "3" } }).effect).toEqual({ kind: "pick", choice: { role: "default", provider: "anthropic", model: "opus" } });
     expect(run(s, key("escape")).effect).toEqual({ kind: "cancel" });
   });
 
@@ -94,9 +94,9 @@ describe("effort", () => {
 
   test("left/right step through default and the model's levels; enter picks with the effort", () => {
     let s = run(initialPicker(rows, { provider: "anthropic", model: "sonnet" }), ready).state;
-    expect(run(s, key("return")).effect).toEqual({ kind: "pick", choice: { provider: "anthropic", model: "sonnet", effort: undefined } });
+    expect(run(s, key("return")).effect).toEqual({ kind: "pick", choice: { role: "default", provider: "anthropic", model: "sonnet", effort: undefined } });
     s = run(s, key("right"), key("right")).state;
-    expect(run(s, key("return")).effect).toEqual({ kind: "pick", choice: { provider: "anthropic", model: "sonnet", effort: "high" } });
+    expect(run(s, key("return")).effect).toEqual({ kind: "pick", choice: { role: "default", provider: "anthropic", model: "sonnet", effort: "high" } });
     s = run(s, key("right"), key("right"), key("right")).state; // stops at max
     expect(s.efforts["anthropic/sonnet"]).toBe("max");
     expect(s.focus).toBe("model");
@@ -113,6 +113,36 @@ describe("effort", () => {
     expect(run(s, key("right")).state).toEqual(s);
     expect(run(s, key("tab")).state.focus).toBe("provider");
     expect(run(s, key("tab"), key("tab")).state.focus).toBe("model");
+  });
+});
+
+describe("model picker roles", () => {
+  const roles = { smol: { provider: "anthropic", model: "sonnet" } };
+
+  test("r moves through the roles; the cursor and mark follow the role's model", () => {
+    const s = run(initialPicker(rows, { provider: "anthropic", model: "opus" }, {}, roles), ready).state;
+    expect(s.role).toBe("default");
+    expect(s.m).toBe(2);
+    const smol = run(s, key("r")).state;
+    expect(smol.role).toBe("smol");
+    expect(smol.m).toBe(1);
+    expect(run(smol, key("return")).effect).toMatchObject({ choice: { role: "smol", model: "sonnet" } });
+    // vision is not set: no mark, Enter sets it.
+    const vision = run(smol, key("tab", { shift: true })).state;
+    expect(vision.role).toBe("vision");
+    expect(vision.current.unset).toBe(true);
+    expect(pickerLines(vision, 120, 30).map(strip).join("\n")).not.toContain("✓");
+    expect(vision.m).toBe(0);
+    expect(run(vision, key("down"), key("return")).effect).toMatchObject({ choice: { role: "vision", model: "sonnet" } });
+    expect(run(vision, key("r")).state.role).toBe("default");
+  });
+
+  test("the role bar shows the role, what it is for, and its model", () => {
+    const s = run(initialPicker(rows, { provider: "anthropic", model: "opus" }, {}, roles, "smol"), ready).state;
+    const wide = pickerLines(s, 120, 30).map(strip).join("\n");
+    expect(wide).toContain("Role  default  smol  vision");
+    expect(wide).toContain("small background work: memory writer · now: anthropic / sonnet");
+    expect(pickerLines(s, 70, 20).map(strip)[0]).toContain("smol · Anthropic › Sonnet");
   });
 });
 

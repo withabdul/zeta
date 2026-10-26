@@ -13,6 +13,16 @@ export interface CliConfig {
   efforts?: Record<string, string>;
   /** Messages typed while the agent works go in after its next tool call. Undefined = on. */
   steer?: boolean;
+  /** Models of the other roles. provider and model above are the default role. A missing role uses the default model. */
+  roles?: { smol?: RoleModel; vision?: RoleModel };
+  /** The memory writer runs after each turn with the smol model. Undefined = off. */
+  memoryAuto?: boolean;
+}
+
+export interface RoleModel {
+  provider: string;
+  /** "default" = the provider's default model. */
+  model: string;
 }
 
 export const CONFIG_PATH = join(homedir(), ".zeta", "config.json");

@@ -110,12 +110,10 @@ export async function runCommand(app: App, cmd: Exclude<Command, { kind: "prompt
         providers: models.providers,
         current: { provider: models.provider.id, model: engine.model, effort: engine.effort },
         efforts: models.efforts,
+        roles: models.pickerRoles(),
         catalog: loadCatalog(),
       });
-      if (choice) {
-        models.set(choice.model, choice.provider);
-        models.saveEffort(choice.effort);
-      }
+      if (choice) models.setRole(choice.role, choice.model, choice.provider, choice.effort);
       models.show();
       return models.resetHints();
     }

@@ -1,13 +1,24 @@
 import { emitKeypressEvents } from "node:readline";
 import { safeKeys, type Key } from "../input/editor";
 import type { Catalog, CatalogModel, Price } from "../providers/models-dev";
-import { closestEffort, effortKey, type Effort, type Provider, type ProviderModel, type ProviderState } from "../providers/providers";
+import {
+  closestEffort,
+  effortKey,
+  ROLE_INFO,
+  ROLES,
+  type Effort,
+  type ModelRole,
+  type Provider,
+  type ProviderModel,
+  type ProviderState,
+} from "../providers/providers";
 import { saveKey } from "../config/secrets";
 import { paint, type Role } from "../ui/theme";
 
 // Full-screen /model picker: provider | model | info. Raw stdin on the alternate screen, no TUI library (RAM, 00).
 
 export interface Choice {
+  role: ModelRole;
   provider: string;
   model: string;
   /** Undefined = the model default. */
@@ -27,8 +38,12 @@ export interface PickerState {
   providers: ProviderRow[];
   loads: Record<string, Load>;
   catalog?: Catalog;
-  /** The provider, model and effort in use now. Undefined = the default. */
-  current: { provider: string; model?: string; effort?: Effort };
+  /** The role that Enter sets. r and Shift+Tab move to the next role. */
+  role: ModelRole;
+  /** The model of each role. A missing role uses the default model. */
+  roles: Partial<Record<ModelRole, Current>>;
+  /** The provider, model and effort of the selected role. Undefined model = the provider default. */
+  current: Current & { unset?: boolean };
   /** Effort per model while the picker is open, keyed by effortKey(). Starts from the saved ones. */
   efforts: Record<string, Effort | undefined>;
   p: number;
@@ -53,17 +68,40 @@ export type Effect =
   | { kind: "pick"; choice: Choice }
   | { kind: "cancel" };
 
-export function initialPicker(providers: ProviderRow[], current: PickerState["current"], efforts: PickerState["efforts"] = {}): PickerState {
-  const p = Math.max(0, providers.findIndex((x) => x.id === current.provider));
+export interface Current {
+  provider: string;
+  model?: string;
+  effort?: Effort;
+}
+
+/** The current model of a role; an unset role shows the default role's provider and no mark. */
+function currentOf(roles: PickerState["roles"], role: ModelRole): PickerState["current"] {
+  const own = roles[role];
+  if (own) return own;
+  return { provider: roles.default?.provider ?? "", unset: true };
+}
+
+export function initialPicker(
+  providers: ProviderRow[],
+  current: Current,
+  efforts: PickerState["efforts"] = {},
+  roles: Partial<Record<ModelRole, Current>> = {},
+  role: ModelRole = "default",
+): PickerState {
+  const all = { ...roles, default: current };
+  const now = currentOf(all, role);
+  const p = Math.max(0, providers.findIndex((x) => x.id === now.provider));
   const id = providers[p]?.id ?? "";
-  return { providers, loads: { [id]: { kind: "loading" } }, current, efforts, p, m: 0, focus: "model", editing: false, keyText: "", showKey: false };
+  return { providers, loads: { [id]: { kind: "loading" } }, role, roles: all, current: now, efforts, p, m: 0, focus: "model", editing: false, keyText: "", showKey: false };
 }
 
 const row = (s: PickerState) => s.providers[s.p]!;
 const load = (s: PickerState): Load | undefined => s.loads[row(s).id];
 const modelsOf = (l: Load | undefined): ProviderModel[] => (l?.kind === "ready" ? l.models : []);
 const isCurrent = (s: PickerState, provider: string, m: ProviderModel) =>
-  provider === s.current.provider && (s.current.model === undefined ? m.value === "default" : m.value === s.current.model || m.id === s.current.model);
+  !s.current.unset &&
+  provider === s.current.provider &&
+  (s.current.model === undefined ? m.value === "default" : m.value === s.current.model || m.id === s.current.model);
 
 /** The effort the model will run with: the saved one moved to a level the model supports. */
 export function effortOf(s: PickerState, m: ProviderModel): Effort | undefined {
@@ -71,7 +109,19 @@ export function effortOf(s: PickerState, m: ProviderModel): Effort | undefined {
   return wanted && closestEffort(wanted, m.effort ?? []);
 }
 
-const pick = (s: PickerState, m: ProviderModel): Effect => ({ kind: "pick", choice: { provider: row(s).id, model: m.value, effort: effortOf(s, m) } });
+const pick = (s: PickerState, m: ProviderModel): Effect => ({
+  kind: "pick",
+  choice: { role: s.role, provider: row(s).id, model: m.value, effort: effortOf(s, m) },
+});
+
+/** Selects the next role; the cursor goes to that role's model. */
+function nextRole(s: PickerState): { state: PickerState; effect?: Effect } {
+  const role = ROLES[(ROLES.indexOf(s.role) + 1) % ROLES.length]!;
+  const current = currentOf(s.roles, role);
+  const p = s.providers.findIndex((x) => x.id === current.provider);
+  const next = { ...s, role, current };
+  return p < 0 || p === s.p ? { state: placeModel(next) } : selectProvider(next, p);
+}
 
 /** One step through default and the model's levels, stopping at the ends. */
 function stepEffort(s: PickerState, m: ProviderModel, step: number): PickerState {
@@ -138,6 +188,7 @@ function onKey(s: PickerState, str: string | undefined, key: Key): { state: Pick
 
   if (key.name === "escape" || key.name === "q") return { state: s, effect: { kind: "cancel" } };
   if (key.name === "k") return { state: { ...s, focus: "model", editing: true } };
+  if (key.name === "r" || (key.name === "tab" && key.shift)) return nextRole(s);
 
   if (key.name === "tab") return { state: { ...s, focus: s.focus === "provider" ? "model" : "provider" } };
 
@@ -269,7 +320,7 @@ function providerCells(s: PickerState, height: number): Cell[] {
     const sel = first + i === s.p;
     const l = s.loads[x.id];
     const tail: Cell["tail"] =
-      x.id === s.current.provider
+      x.id === s.current.provider && !s.current.unset
         ? { t: " ●", s: "ok" }
         : l?.kind === "no-key"
           ? { t: " ✗", s: "err" }
@@ -387,8 +438,18 @@ function infoCells(s: PickerState, width: number): Cell[] {
 
 function footer(s: PickerState): string {
   if (formOpen(s)) return "type or paste the key · Ctrl+R show/hide · Enter save · Esc back";
-  if (s.focus === "provider") return "↑/↓ move · →/Enter/Tab open · k key · Esc cancel";
-  return "↑/↓ model · ←/→ effort · Enter select · Tab provider · k key · Esc cancel";
+  if (s.focus === "provider") return "↑/↓ move · →/Enter/Tab open · r role · k key · Esc cancel";
+  return "↑/↓ model · ←/→ effort · Enter select · Tab provider · r role · k key · Esc cancel";
+}
+
+/** "Role  [default]  smol  vision   the main agent · now: anthropic / opus" */
+function roleCell(s: PickerState): Cell {
+  const parts: Seg[] = [{ t: "Role ", s: "muted" }];
+  for (const r of ROLES) parts.push(r === s.role ? { t: ` ${r} `, s: "bar" } : { t: ` ${r} `, s: "muted" });
+  const effort = s.current.effort ? ` · effort ${s.current.effort}` : "";
+  const now = s.current.unset ? "uses the default model" : `now: ${s.current.provider} / ${s.current.model ?? "default"}${effort}`;
+  parts.push({ t: `  ${ROLE_INFO[s.role]} · `, s: "muted" }, { t: now, s: "accent" });
+  return { t: "", parts };
 }
 
 /** One-line summary for a narrow screen. */
@@ -415,7 +476,7 @@ export function pickerLines(s: PickerState, columns: number, rows: number): stri
   if (columns < WIDE) {
     const H = Math.max(3, rows - 5);
     const m = modelsOf(load(s))[s.m];
-    const crumb = s.focus === "provider" ? "Select a provider" : `${row(s).name}${m && !formOpen(s) ? ` › ${m.label}` : ""}`;
+    const crumb = `${s.role} · ${s.focus === "provider" ? "Select a provider" : `${row(s).name}${m && !formOpen(s) ? ` › ${m.label}` : ""}`}`;
     const body = s.focus === "provider" ? providerCells(s, H) : modelCells(s, W - 3, H);
     return [
       top(crumb),
@@ -437,11 +498,9 @@ export function pickerLines(s: PickerState, columns: number, rows: number): stri
     { t: "INFO", s: "headDim" },
   ];
   const cols = [providerCells(s, H), modelCells(s, w2 - 2, H), infoCells(s, w3 - 2)];
-  const effort = s.current.effort ? ` · effort ${s.current.effort}` : "";
-  const now: Cell = { t: "now:", s: "muted", tail: { t: ` ${s.current.provider} / ${s.current.model ?? "default"}${effort}`, s: "accent" } };
   return [
     top("Select a model"),
-    line([paintCell(now, W - 2)]),
+    line([paintCell(roleCell(s), W - 2)]),
     rule("├", "┬", "┤", [w1, w2, w3]),
     line([paintCell(heads[0], w1), paintCell(heads[1], w2), paintCell(heads[2], w3)]),
     ...Array.from({ length: H }, (_, i) => line([paintCell(cols[0]![i], w1), paintCell(cols[1]![i], w2), paintCell(cols[2]![i], w3)])),
@@ -458,8 +517,10 @@ const ESC = "\x1b[";
 /** Opens the picker full screen. Resolves the choice, or null on cancel. */
 export function openModelPicker(o: {
   providers: Provider[];
-  current: PickerState["current"];
+  current: Current;
   efforts: PickerState["efforts"];
+  roles?: Partial<Record<ModelRole, Current>>;
+  role?: ModelRole;
   catalog: Promise<Catalog>;
 }): Promise<Choice | null> {
   const stdin = process.stdin;
@@ -469,7 +530,7 @@ export function openModelPicker(o: {
   const byId = new Map(o.providers.map((p) => [p.id, p]));
 
   return new Promise((done) => {
-    let state = initialPicker(o.providers, o.current, o.efforts);
+    let state = initialPicker(o.providers, o.current, o.efforts, o.roles, o.role);
     let closed = false;
 
     const render = () => {
