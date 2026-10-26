@@ -99,6 +99,7 @@ export class App {
       try {
         const r = await writeMemory(this.memory, this.engine, { ownerText, replyText, guarded: s.guarded, sessionId: s.id, model, effort });
         this.totalUsd += r.costUsd;
+        this.refreshPrefs();
         const line = reportLine(r);
         if (line) this.screen.show(info("memory", line));
       } catch (e) {
@@ -112,7 +113,7 @@ export class App {
     saveConfig({ memoryAuto: on });
   }
 
-  /** After the owner changes memory, so preference binding uses the new values in this session. */
+  /** After memory changes (the owner or the writer), so preference binding uses the new values in this session. */
   refreshPrefs() {
     const prefs = preferenceMap(this.memory);
     this.session.prefs.clear();
