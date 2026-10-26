@@ -1,7 +1,8 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
 import { OutputStore, PolicyEngine, Session, ToolRegistry, type Mode } from "@zeta/core";
+import { MemoryStore, memoryTools, preferenceMap, profileBlock } from "@zeta/memory";
 import { globTool } from "@zeta/tools";
-import { loadConfig } from "../config/config";
+import { loadConfig, MEMORY_PATH } from "../config/config";
 import { loadKeys } from "../config/secrets";
 import { suggest } from "../input/complete";
 import { anthropicProvider } from "../providers/providers";
@@ -21,7 +22,8 @@ export interface AppOptions {
 export class App {
   readonly tools = new ToolLog();
   readonly screen = new Screen(this.tools);
-  readonly registry = new ToolRegistry().register(globTool);
+  readonly memory = new MemoryStore(MEMORY_PATH);
+  readonly registry = [globTool, ...memoryTools(this.memory)].reduce((r, t) => r.register(t), new ToolRegistry());
   readonly policy = new PolicyEngine();
   readonly engine: AgentSdkEngine;
   readonly inbox: Inbox;
@@ -50,6 +52,10 @@ export class App {
       model: opts.model ?? config.model,
       apiKey: keys.anthropic,
       steer: this.inbox.takeSteer,
+      dynamic: () => {
+        const block = profileBlock(this.memory);
+        return block ? [block] : [];
+      },
       onMessage: (msg) => {
         for (const e of this.tools.add(msg)) {
           if (e.kind === "text") {
@@ -73,7 +79,14 @@ export class App {
   }
 
   newSession(mode: Mode) {
-    return new Session(crypto.randomUUID(), mode, this.cwd);
+    return new Session(crypto.randomUUID(), mode, this.cwd, preferenceMap(this.memory));
+  }
+
+  /** After the owner changes memory, so preference binding uses the new values in this session. */
+  refreshPrefs() {
+    const prefs = preferenceMap(this.memory);
+    this.session.prefs.clear();
+    for (const [k, v] of prefs) this.session.prefs.set(k, v);
   }
 
   hints = (b: string, c: number) => {

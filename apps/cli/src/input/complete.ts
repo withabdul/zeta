@@ -26,6 +26,7 @@ export const COMMANDS: { name: string; args?: string; detail: string }[] = [
   { name: "effort", args: "[level]", detail: "show or set the effort of the model" },
   { name: "queue", args: "[text|clear]", detail: "send a message after the agent stops; no text shows the queue" },
   { name: "steer", args: "[on|off]", detail: "messages typed while the agent works go in after its next tool call" },
+  { name: "memory", args: "[action]", detail: "list memory; set <subject> <value>, forget <subject>, history <subject>" },
   { name: "new", detail: "start a new session" },
   { name: "cost", detail: "show the session cost" },
   { name: "help", detail: "show the commands" },

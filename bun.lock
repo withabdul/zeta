@@ -19,6 +19,7 @@
         "@anthropic-ai/claude-agent-sdk": "0.3.310",
         "@zeta/claude-agent": "workspace:*",
         "@zeta/core": "workspace:*",
+        "@zeta/memory": "workspace:*",
         "@zeta/tools": "workspace:*",
       },
     },
@@ -56,6 +57,10 @@
     "packages/memory": {
       "name": "@zeta/memory",
       "version": "0.0.0",
+      "dependencies": {
+        "@zeta/core": "workspace:*",
+        "zod": "^4.6.7",
+      },
     },
     "packages/runner": {
       "name": "@zeta/runner",

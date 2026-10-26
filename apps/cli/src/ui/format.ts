@@ -9,6 +9,7 @@ export type Command =
   | { kind: "effort"; effort?: string }
   | { kind: "queue"; text?: string }
   | { kind: "steer"; on?: boolean; error?: string }
+  | { kind: "memory"; action?: "set" | "forget" | "history"; subject?: string; value?: string; error?: string }
   | { kind: "new" }
   | { kind: "cost" }
   | { kind: "help" }
@@ -37,6 +38,8 @@ export function parseCommand(line: string): Command {
     case "steer":
       if (arg === undefined) return { kind: "steer" };
       return arg === "on" || arg === "off" ? { kind: "steer", on: arg === "on" } : { kind: "steer", error: "use /steer on or /steer off" };
+    case "memory":
+      return parseMemory(text.slice(1 + name.length).trim());
     case "new":
     case "cost":
     case "help":
@@ -48,6 +51,21 @@ export function parseCommand(line: string): Command {
     default:
       return { kind: "unknown", name };
   }
+}
+
+const MEMORY_USAGE = "use /memory, /memory set <subject> <value>, /memory forget <subject> or /memory history <subject>";
+
+/** The part of a /memory line after the command name. The value is the full rest of the line. */
+function parseMemory(rest: string): Command {
+  if (!rest) return { kind: "memory" };
+  const [action = "", subject, ...value] = rest.split(/\s+/);
+  if (action === "set") {
+    return subject && value.length ? { kind: "memory", action, subject, value: value.join(" ") } : { kind: "memory", error: MEMORY_USAGE };
+  }
+  if (action === "forget" || action === "history") {
+    return subject && !value.length ? { kind: "memory", action, subject } : { kind: "memory", error: MEMORY_USAGE };
+  }
+  return { kind: "memory", error: MEMORY_USAGE };
 }
 
 /** One line, cut at max characters. */

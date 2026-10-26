@@ -25,6 +25,18 @@ describe("parseCommand", () => {
     expect(parseCommand("/steer off")).toEqual({ kind: "steer", on: false });
     expect(parseCommand("/steer maybe").kind).toBe("steer");
     expect(parseCommand("/steer maybe")).toHaveProperty("error");
+    expect(parseCommand("/memory")).toEqual({ kind: "memory" });
+    expect(parseCommand("/memory set pref.reply_length short and direct")).toEqual({
+      kind: "memory",
+      action: "set",
+      subject: "pref.reply_length",
+      value: "short and direct",
+    });
+    expect(parseCommand("/memory forget note.car")).toEqual({ kind: "memory", action: "forget", subject: "note.car" });
+    expect(parseCommand("/memory history profile.timezone")).toEqual({ kind: "memory", action: "history", subject: "profile.timezone" });
+    for (const bad of ["/memory set pref.x", "/memory forget", "/memory forget a b", "/memory drop x"]) {
+      expect(parseCommand(bad)).toHaveProperty("error");
+    }
   });
 
   test("other commands", () => {

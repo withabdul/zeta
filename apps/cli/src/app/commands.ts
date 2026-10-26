@@ -1,3 +1,4 @@
+import type { Fact } from "@zeta/memory";
 import { HELP } from "../input/complete";
 import { loadCatalog } from "../providers/models-dev";
 import { isEffort } from "../providers/providers";
@@ -8,6 +9,42 @@ import type { App } from "./app";
 import { dim, err, info } from "./screen";
 
 const costLine = (app: App) => `${dim("session cost:")} ${paint(`$${app.totalUsd.toFixed(4)}`, "price")}`;
+
+const factLine = (f: Fact) => {
+  const until = f.validTo ? ` until ${f.validTo.slice(0, 10)}` : "";
+  return `  ${paint(f.subject, "accent")} = ${f.value} ${dim(`(${f.source}, ${f.validFrom.slice(0, 10)}${until})`)}`;
+};
+
+/** /memory: the owner reads and changes memory directly. A change here is the owner's word. */
+function memoryCommand(app: App, cmd: Extract<Command, { kind: "memory" }>) {
+  const { memory } = app;
+  if (cmd.error) return console.log(err(cmd.error));
+  try {
+    switch (cmd.action) {
+      case undefined: {
+        const facts = memory.current();
+        if (!facts.length) return console.log(dim("memory is empty"));
+        return console.log(facts.map(factLine).join("\n"));
+      }
+      case "set": {
+        const r = memory.write({ subject: cmd.subject!, value: cmd.value!, source: "owner_said" });
+        app.refreshPrefs();
+        return console.log(info("memory", `${r.status}: ${r.fact.subject}`));
+      }
+      case "forget":
+        if (!memory.invalidate(cmd.subject!)) return console.log(err(`no current fact for ${cmd.subject}`));
+        app.refreshPrefs();
+        return console.log(info("memory", `forgot: ${cmd.subject}`));
+      case "history": {
+        const facts = memory.history(cmd.subject!);
+        if (!facts.length) return console.log(err(`no fact for ${cmd.subject}`));
+        return console.log(facts.map(factLine).join("\n"));
+      }
+    }
+  } catch (e) {
+    console.log(err(e instanceof Error ? e.message : String(e)));
+  }
+}
 
 /** A line the owner sends while the agent works. */
 export function duringTurn(app: App, line: string) {
@@ -52,6 +89,8 @@ export async function runCommand(app: App, cmd: Exclude<Command, { kind: "prompt
       return console.log(err(`unknown command: /${cmd.name}`));
     case "cost":
       return console.log(costLine(app));
+    case "memory":
+      return memoryCommand(app, cmd);
     case "new":
       app.session = app.newSession(app.session.mode);
       app.totalUsd = 0;

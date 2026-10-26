@@ -16,6 +16,8 @@ export interface CliConfig {
 }
 
 export const CONFIG_PATH = join(homedir(), ".zeta", "config.json");
+/** Memory store (04), one for all projects. */
+export const MEMORY_PATH = join(homedir(), ".zeta", "memory.db");
 
 export function loadConfig(path = CONFIG_PATH): CliConfig {
   try {
