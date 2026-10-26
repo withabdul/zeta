@@ -11,6 +11,7 @@ import {
 import {
   limitsFor,
   type ApprovalRequest,
+  type ContextBlock,
   type Engine,
   type Limits,
   type OutputStore,
@@ -22,7 +23,7 @@ import {
 import { DEFAULT_BUILTIN_TOOLS } from "./builtin";
 import { MCP_SERVER, zetaMcpServer } from "./mcp";
 import { policyBridge } from "./policy-bridge";
-import { CORE_PROMPT, contextBlock } from "./prompt";
+import { CORE_PROMPT, contextBlock, dynamicBlocks } from "./prompt";
 
 export interface AgentSdkEngineOptions {
   registry: ToolRegistry;
@@ -34,6 +35,8 @@ export interface AgentSdkEngineOptions {
   effort?: EffortLevel;
   /** Stored Anthropic key. ANTHROPIC_API_KEY in the environment wins. */
   apiKey?: string;
+  /** Per-turn blocks after the <context> block (memory). Same role as LoopDeps.dynamic. */
+  dynamic?: (s: Session) => ContextBlock[];
   /** Replaces CORE_PROMPT. */
   systemPrompt?: string;
   builtinTools?: string[];
@@ -157,7 +160,7 @@ export class AgentSdkEngine implements Engine {
     let final: TurnResult | undefined;
     try {
       // History keeps the owner's text; only the request gets the per-turn context.
-      const prompt = `${contextBlock(s)}\n\n${userText}`;
+      const prompt = [contextBlock(s), dynamicBlocks(this.o.dynamic?.(s) ?? []), userText].filter(Boolean).join("\n\n");
       for await (const msg of (this.o.queryFn ?? query)({ prompt, options })) {
         this.o.onMessage?.(msg);
         final = this.handle(s, msg) ?? final;

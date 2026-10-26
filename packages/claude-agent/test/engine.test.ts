@@ -121,6 +121,10 @@ describe("AgentSdkEngine", () => {
     expect(calls[0]!.prompt).toStartWith("<context>\nmode: coding-edit\n");
     expect(calls[0]!.prompt).toEndWith("</context>\n\nfix it");
     expect(s.history[0]).toEqual({ role: "user", content: "fix it" });
+
+    const dynamic = () => [{ label: "memory", text: "profile.name: Abdul" }];
+    await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn, dynamic }).runTurn(s, "hi");
+    expect(calls[1]!.prompt).toEndWith("</context>\n\n<memory>\nprofile.name: Abdul\n</memory>\n\nhi");
   });
 
   test("max turns maps to a budget stop", async () => {
