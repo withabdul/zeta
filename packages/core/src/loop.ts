@@ -24,7 +24,8 @@ export interface LoopDeps {
   approve: (req: ApprovalRequest) => Promise<boolean>;
   model: string;
   system: string;
-  dynamic?: (s: Session) => ContextBlock[];
+  /** Per-turn blocks (memory). userText is the owner's message of the turn. */
+  dynamic?: (s: Session, userText: string) => ContextBlock[];
   limits?: Limits;
   maxOutputTokens?: number;
 }
@@ -58,7 +59,7 @@ export async function runTurn(deps: LoopDeps, s: Session, userText: string): Pro
       res = await deps.provider.generate({
         model: deps.model,
         prefix: { tools: deps.registry.defs(), system: deps.system },
-        dynamic: deps.dynamic?.(s) ?? [],
+        dynamic: deps.dynamic?.(s, userText) ?? [],
         history: s.history,
         maxOutputTokens: deps.maxOutputTokens ?? 4096,
       });

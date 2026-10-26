@@ -39,7 +39,7 @@ export interface AgentSdkEngineOptions {
   /** Stored Anthropic key. ANTHROPIC_API_KEY in the environment wins. */
   apiKey?: string;
   /** Per-turn blocks after the <context> block (memory). Same role as LoopDeps.dynamic. */
-  dynamic?: (s: Session) => ContextBlock[];
+  dynamic?: (s: Session, userText: string) => ContextBlock[];
   /** Replaces CORE_PROMPT. */
   systemPrompt?: string;
   builtinTools?: string[];
@@ -200,7 +200,7 @@ export class AgentSdkEngine implements Engine, Completer {
     let final: TurnResult | undefined;
     try {
       // History keeps the owner's text; only the request gets the per-turn context.
-      const prompt = [contextBlock(s), dynamicBlocks(this.o.dynamic?.(s) ?? []), userText].filter(Boolean).join("\n\n");
+      const prompt = [contextBlock(s), dynamicBlocks(this.o.dynamic?.(s, userText) ?? []), userText].filter(Boolean).join("\n\n");
       for await (const msg of (this.o.queryFn ?? query)({ prompt, options })) {
         this.o.onMessage?.(msg);
         final = this.handle(s, msg) ?? final;
