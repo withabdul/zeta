@@ -110,7 +110,7 @@ Decided by the owner (2026-10-25):
 | D6 | Expiry of capabilities that a parent grants (09) | Default 7 days. A grant can also be lifetime (no expiry). |
 | D7 | Max agent depth (09) | 10 |
 | D8 | Sandbox | **Not in v1.** Shell runs on the host under the policy engine (05). Add a sandbox later. |
-| D9 | Model per role (main, subagent, router, compactor, planner, evaluator) | Decide after the eval baseline (08) |
+| D9 | Model per role (main, subagent, router, compactor, planner, evaluator) | Decide after the eval baseline (08). Until then (2026-10-27): roles `default`, `smol`, `vision` exist, and the owner sets their models in the `/model` picker (02). |
 | D10 | First channels | CLI + Telegram |
 | D11 | Engines | Two engines behind one `Engine` interface (02). First: **Claude Agent SDK** (`@zeta/claude-agent`), so the owner can use the Claude subscription. Second: Zeta's own loop over the Messages API. The eval compares them. |
 

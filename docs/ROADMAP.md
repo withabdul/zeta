@@ -8,7 +8,7 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
 - `packages/core`: engine interface, Zeta loop, provider interface, tool registry, policy engine, output windowing, loop guard, budget.
 - `packages/claude-agent`: `AgentSdkEngine` with the Zeta system prompt, policy and tools.
 - `packages/tools`: Glob tool that reads `.gitignore` outside git repositories.
-- `packages/memory`: step 1 of item 1 below.
+- `packages/memory`: steps 1 and 2 of item 1 below.
 - `apps/cli`: REPL, `/model`, `/effort`, `@file` hints, markdown render, transcript (Ctrl+O), steer and queue while the agent works, global `zeta` command.
 
 ## Next
@@ -24,13 +24,19 @@ Step 1 (done):
 - Profile block in the per-turn context. `Session.prefs` filled from owner preferences.
 - `/memory` CLI command to list, set, forget and show history.
 
+Step 2 (done):
+- Model roles `default`, `smol`, `vision`, set in the `/model` picker (`r` changes the role).
+- One-shot structured model call (`AgentSdkEngine.complete`).
+- Memory writer with the smol model, off by default (`/memory auto on`). Episodes. Suggestions for changed values (`/memory review`, `accept`, `reject`).
+- Read path: profile + targeted facts and episodes by words of the owner message.
+- Views: `/memory export` and `/memory import` for `USER.md` and `MEMORY.md`.
+- Decay of weak inferred facts at CLI start.
+
 Next steps:
-- Memory writer after each turn (needs a model call per turn).
-- Read path tiers: lookup, targeted, deep.
-- Episode writing.
-- Preference binding in tool defaults.
-- Views: generate `USER.md` and `MEMORY.md` from the store, import owner edits back.
-- Decay and archive rules.
+- Deep read tier (needs subagents, 07).
+- Episode merge into monthly summaries (needs a model call).
+- Preference binding in tool defaults (needs tools with preference arguments, from the gateway).
+- Use of the vision role (needs image input).
 
 ### 2. Gateway and Telegram — `packages/gateway`, `packages/scheduler`, `apps/daemon` (06, D10)
 

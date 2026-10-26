@@ -19,6 +19,19 @@ Rules for `AgentSdkEngine`:
 - Known gap: the built-in `Grep` can show lines from secret files when it searches a folder. Replace it with a Zeta `search` tool that skips secret files.
 - Auth: the SDK uses `ANTHROPIC_API_KEY` or the Claude login on the machine. The SDK docs say: "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." Zeta is for the owner only (00) and is not offered to others. The owner decides if subscription use fits the terms.
 - Each session starts a Claude Code process. Measure its RAM against the 500 MB target (01).
+- `complete()` is a one-shot call for small background work (`Completer` in core): no tools, no MCP servers, session not saved, `outputFormat: json_schema`, `maxTurns` 3, `maxBudgetUsd` 0.1. The memory writer (04) uses it.
+
+## Model roles (D9)
+
+Each kind of work has a model role. The owner sets the model of each role in the `/model` picker (`r` moves to the next role). Saved in `~/.zeta/config.json`: `provider` / `model` for `default`, `roles.smol` and `roles.vision` for the others. An unset role uses the default model. Effort is saved per model, so a role uses the effort of its model.
+
+| Role | Used for |
+| :--- | :--- |
+| `default` | The main agent turn |
+| `smol` | Small background work: memory writer now; router and compactor later |
+| `vision` | Image input (no user yet) |
+
+D9 stays open for the eval: which model is best per role. Until then the owner picks.
 
 ## Agent loop
 

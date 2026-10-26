@@ -57,15 +57,17 @@ Vector search is optional. Start with FTS5 + subject keys. Add embeddings only i
 
 ## Write path
 
-After each turn, a memory writer runs (cheap model, structured output):
+After each turn, a memory writer runs (`packages/memory/src/writer.ts`). It uses the `smol` model role (02) and one structured-output call. It is **off by default** (owner decision 2026-10-27, no funding for a call per turn): `/memory auto on` turns it on. It runs in the background, one run at a time, and does not block the next prompt.
 
-1. Extract candidate facts from the turn (owner messages have priority).
-2. Map each candidate to a canonical `subject`.
-3. If a current fact exists for the subject:
+1. Input: the owner message and the final reply (each cut at 4,000 characters), and the list of current subjects so the model reuses keys. Not the tool outputs.
+2. The model returns candidate facts (`subject`, `value`, `ownerSaid`) and one episode line or null.
+3. For each candidate:
+   - Bad subject or empty value: skip.
+   - No current fact: add. `owner_said` only when `ownerSaid` is true and the session is not guarded; else `inferred` (confidence 0.4).
    - Same value: update `last_used`.
-   - Different value and `source = owner_said`: close the old fact, insert the new fact.
-   - Different value and `source = inferred`: keep the old fact, store the candidate with low confidence, ask the owner at a good time.
-4. Write one episode line for the turn.
+   - Different value: store a **suggestion**. The writer never replaces a fact, also when the owner seems to say it (the model can be wrong). The owner reviews with `/memory review` and `/memory accept|reject <n>`. An accepted suggestion becomes `owner_said`.
+4. Write the episode line with the session id.
+5. Show one line when facts were added or suggested: `memory: +1 fact · 1 suggestion (/memory review)`.
 
 Facts from untrusted content (05) are never written with `source = owner_said`. They cannot override owner facts.
 
@@ -94,6 +96,8 @@ The context assembler picks a retrieval tier from a cheap classification of the 
 
 Only **currently valid** facts are returned, unless the query asks for history.
 
+Implementation now (`memoryBlock` in `packages/memory/src/context.ts`): no classification call. Each turn gets the profile and preferences, then the targeted part: up to 5 other current facts and 3 episodes that match words of the owner message (words of 3 letters or more, common words removed). The whole block is cut at about 1,000 characters. The deep tier waits for subagents (07).
+
 ## Preference binding
 
 P18 shows the problem (agents know a preference but do not act on it). P18 does not propose this fix. Preference binding is our design choice. Experiment 6 in 08 tests it.
@@ -114,6 +118,10 @@ The model can override a default, but the trace records the override. The eval m
 
 ## Forgetting and decay
 
-- Facts with `confidence < 0.5` and no use in 90 days: archive.
-- Episodes older than 180 days: merge into monthly summaries.
-- The owner can list, edit, and delete all memory through a CLI command and a `memory` channel command.
+- Facts with `confidence < 0.5`, not `owner_said`, and no use in 90 days: closed (`valid_to`), so the history keeps them. Runs at CLI start (`store.decay()`).
+- Episodes older than 180 days: merge into monthly summaries. Not built yet: it needs a model call.
+- The owner can list, edit, and delete all memory through a CLI command (`/memory`, `/memory help`) and later a `memory` channel command.
+
+## Views
+
+`/memory export` writes `~/.zeta/USER.md` (profile, preferences) and `~/.zeta/MEMORY.md` (notes, entities) as `- subject: value` lines. The owner edits them. `/memory import` shows the diff (added, changed, removed) and applies it after a yes. Every imported change is `owner_said`. A file that does not exist changes nothing. The files never go into the prompt.
