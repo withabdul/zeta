@@ -21,7 +21,7 @@ Zeta is an assistant that:
 3. **Can create other agents.** A Zeta agent can create a new agent. The new agent can have the same role ("parent": it can also create agents and orchestrate) or a "child" role (it does a task and reports back).
 4. **Supports both independent and orchestrated agents.** An agent can run alone with its own goals and schedule, or it can work under a parent orchestrator.
 
-## Why research-based
+## Why evidence-based
 
 To get **better results while the cost stays controlled.** Research gives hypotheses. Our eval (08) confirms or rejects them on our own tasks.
 

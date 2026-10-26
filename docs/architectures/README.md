@@ -1,6 +1,6 @@
 # Zeta Architecture
 
-Zeta is a research-based agent harness. It is a personal assistant (channels, schedules, memory, skills) and a coding agent (files, edits, tests). It uses cloud frontier models (Claude, GPT, Gemini) through native tool calling. The language is TypeScript.
+Zeta is an evidence-based agent harness. It is a personal assistant (channels, schedules, memory, skills) and a coding agent (files, edits, tests). It uses cloud frontier models (Claude, GPT, Gemini) through native tool calling. The language is TypeScript.
 
 ## Document index
 

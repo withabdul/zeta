@@ -1,8 +1,21 @@
 # Zeta
 
-Research-based agent harness: personal assistant + coding agent. Runtime: Bun.
+English · [Bahasa Indonesia](README.id.md)
+
+Evidence-based agent harness: personal assistant + coding agent. Runtime: Bun.
 
 Design: [docs/architectures/](docs/architectures/README.md)
+
+## Motivation
+
+Hermes Agent and OpenClaw are good agents. But no agent shows proof that it can do almost the same tasks with fewer tokens.
+
+Zeta is an attempt to get that proof. It does not make new research. It uses evidence from published research, and our own eval tests each claim on real tasks:
+
+- **Task success is the main metric.** A change must not decrease success.
+- **Cost per solved task is the constraint.** A design rule stays only when the eval shows that it keeps success and uses fewer tokens.
+
+Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-motivation.md)
 
 ## Layout
 

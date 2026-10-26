@@ -2,7 +2,7 @@
 
 ## Why
 
-Zeta is research-based. The research gives hypotheses. Our eval decides which hypotheses become design rules for our tasks and models. The Scaffold Effect paper (P2) shows that harness choice changes cost a lot for the same model. We must measure our own harness the same way.
+Zeta is evidence-based. The research gives hypotheses. Our eval decides which hypotheses become design rules for our tasks and models. The Scaffold Effect paper (P2) shows that harness choice changes cost a lot for the same model. We must measure our own harness the same way.
 
 ## Traces
 

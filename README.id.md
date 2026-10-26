@@ -1,0 +1,51 @@
+# Zeta
+
+[English](README.md) · Bahasa Indonesia
+
+Zeta adalah *agent harness* berbasis bukti: asisten pribadi sekaligus agen pemrograman. *Runtime*-nya memakai Bun.
+
+Desain: [docs/architectures/](docs/architectures/README.md)
+
+## Motivasi
+
+Hermes Agent dan OpenClaw adalah agen yang bagus. Namun, belum ada agen yang bisa membuktikan bahwa tugas yang hampir sama dapat diselesaikan dengan pemakaian token yang lebih sedikit.
+
+Zeta dibuat untuk mencari bukti itu. Zeta tidak membuat riset baru, tetapi memakai bukti dari riset yang sudah terbit. Setiap klaim dari riset tersebut lalu diuji dengan evaluasi kami sendiri pada tugas nyata.
+
+- **Keberhasilan tugas adalah ukuran utama.** Perubahan apa pun tidak boleh menurunkan tingkat keberhasilan.
+- **Biaya per tugas yang berhasil adalah batasan.** Sebuah aturan desain hanya dipertahankan jika evaluasi menunjukkan bahwa aturan itu menjaga keberhasilan dan memakai lebih sedikit token.
+
+Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](docs/architectures/00-motivation.md)
+
+## Struktur
+
+| Lokasi | Status | Dokumen |
+| :--- | :--- | :--- |
+| `packages/core` | Antarmuka *engine*, *loop* Zeta, antarmuka penyedia model, registri *tool*, *policy engine*, dan pemotongan keluaran | 02, 03, 05 |
+| `packages/claude-agent` | `AgentSdkEngine`: *loop* Claude Agent SDK dengan kebijakan dan *tool* Zeta | 02 |
+| `packages/memory` | Belum diisi | 04 |
+| `packages/gateway` | Belum diisi | 06 |
+| `packages/scheduler` | Belum diisi | 06 |
+| `packages/tools` | Belum diisi | 02 |
+| `packages/runner` | Belum diisi (*shell runner*, tanpa *sandbox* pada versi 1) | 05 |
+| `packages/evals` | Belum diisi | 08 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan), persetujuan di terminal, serta biaya per giliran | 02, 05, 06 |
+| `apps/daemon` | Belum diisi | 01 |
+
+## Perintah
+
+```sh
+bun install
+bun test
+bun run typecheck
+bun run zeta -- --mode coding-edit   # REPL; opsi: --mode, --model, --cwd
+```
+
+### Perintah global `zeta`
+
+```sh
+cd apps/cli && bun link   # cukup sekali; menambahkan `zeta` ke ~/.bun/bin
+zeta --mode coding-edit   # bisa dari direktori mana saja; --cwd = direktori saat ini
+```
+
+Tautan ini mengarah ke kode sumber sehingga setiap perubahan langsung berlaku. Untuk menghapusnya, jalankan `bun unlink` di `apps/cli`.
