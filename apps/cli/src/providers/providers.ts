@@ -3,10 +3,9 @@ import type { AgentSdkEngine } from "@zeta/claude-agent";
 
 // Model providers for /model. Anthropic runs on the Agent SDK engine; other providers come with their own engines.
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-export type Effort = (typeof EFFORTS)[number];
+import { EFFORTS, type Effort } from "@zeta/config";
 
-export const isEffort = (v: string): v is Effort => (EFFORTS as readonly string[]).includes(v);
+export { EFFORTS, effortKey, isEffort, type Effort } from "@zeta/config";
 
 /** The supported level nearest to the wanted one (the lower one on a tie), or undefined when the model has no effort levels. */
 export function closestEffort(wanted: Effort, supported: readonly Effort[]): Effort | undefined {
@@ -24,9 +23,6 @@ export const ROLE_INFO: Record<ModelRole, string> = {
   smol: "small background work: memory writer",
   vision: "image input",
 };
-
-/** Key for the saved effort of one model, "provider/model". */
-export const effortKey = (provider: string, model: string | undefined) => `${provider}/${model ?? "default"}`;
 
 export interface ProviderModel {
   /** What the engine takes, for example "sonnet". */

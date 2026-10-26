@@ -174,10 +174,15 @@ export class AgentSdkEngine implements Engine, Completer {
     return { data: result.structured_output, costUsd: result.total_cost_usd };
   }
 
-  async runTurn(s: Session, userText: string): Promise<TurnResult> {
+  async runTurn(s: Session, userText: string, signal?: AbortSignal): Promise<TurnResult> {
     const limits = this.o.limits ?? limitsFor(s.mode);
     const bridge = policyBridge(this.o, s);
     s.history.push({ role: "user", content: userText });
+    const stopped = (): TurnResult => ({ status: "stopped", text: "", steps: 0, costUsd: 0, reason: "stopped by the owner" });
+    if (signal?.aborted) return stopped();
+    const abort = new AbortController();
+    const onAbort = () => abort.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     const options: Options = {
       cwd: s.cwd,
@@ -198,6 +203,7 @@ export class AgentSdkEngine implements Engine, Completer {
       maxBudgetUsd: limits.maxCostUsd,
       systemPrompt: this.o.systemPrompt ?? CORE_PROMPT,
       env: childEnv(this.apiKey),
+      abortController: abort,
     };
 
     let final: TurnResult | undefined;
@@ -209,9 +215,13 @@ export class AgentSdkEngine implements Engine, Completer {
         final = this.handle(s, msg) ?? final;
       }
     } catch (e) {
+      if (abort.signal.aborted) return stopped();
       // A single-shot query() throws after an error result; keep that result.
       if (!final) return { status: "error", text: "", steps: 0, costUsd: 0, reason: e instanceof Error ? e.message : String(e) };
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
     }
+    if (abort.signal.aborted) return stopped();
     if (!final) return { status: "error", text: "", steps: 0, costUsd: 0, reason: "no result message" };
     s.history.push({ role: "assistant", content: final.text, toolCalls: [] });
     return final;

@@ -9,7 +9,8 @@ import type { Session } from "./session";
  */
 export interface Engine {
   readonly name: string;
-  runTurn(session: Session, userText: string): Promise<TurnResult>;
+  /** An abort of signal stops the turn with status "stopped" (/stop, 06). */
+  runTurn(session: Session, userText: string, signal?: AbortSignal): Promise<TurnResult>;
 }
 
 export class ZetaEngine implements Engine {
@@ -17,7 +18,7 @@ export class ZetaEngine implements Engine {
 
   constructor(private readonly deps: LoopDeps) {}
 
-  runTurn(session: Session, userText: string): Promise<TurnResult> {
-    return runTurn(this.deps, session, userText);
+  runTurn(session: Session, userText: string, signal?: AbortSignal): Promise<TurnResult> {
+    return runTurn(this.deps, session, userText, signal);
   }
 }

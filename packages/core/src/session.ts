@@ -1,10 +1,12 @@
 import type { ToolContext } from "./tools";
-import type { Message, Mode } from "./types";
+import type { Message, Mode, Trust } from "./types";
 
 export class Session {
   readonly history: Message[] = [];
   /** Untrusted content is in the context (05). */
   guarded = false;
+  /** Who sends the messages of this session (05). Not the owner: external and destructive tools are denied. */
+  trust: Trust = "owner";
   /** State of an engine that keeps its own session (Agent SDK): id to resume, cost reported so far. */
   engine: { sessionId?: string; costUsd: number } = { costUsd: 0 };
 

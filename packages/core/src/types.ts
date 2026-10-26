@@ -4,6 +4,9 @@ export type Mode = "chat" | "assistant" | "coding-discovery" | "coding-edit" | "
 
 export type Risk = "read" | "write-local" | "external" | "destructive";
 
+/** Trust level of a message sender (05). */
+export type Trust = "owner" | "allowed-sender" | "untrusted";
+
 export interface ToolCall {
   id: string;
   name: string;

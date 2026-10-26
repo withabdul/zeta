@@ -1,4 +1,4 @@
-import { saveConfig } from "../config/config";
+import { saveConfig } from "@zeta/config";
 import { dim, err, info, type Screen } from "./screen";
 
 // Messages typed while the agent works. Steer: in after the next tool call. Queue: after the agent stops.

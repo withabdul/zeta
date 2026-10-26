@@ -6,7 +6,8 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit -p .",
-    "zeta": "bun run apps/cli/src/index.ts"
+    "zeta": "bun run apps/cli/src/index.ts",
+    "daemon": "bun run apps/daemon/src/index.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

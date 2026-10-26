@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { applyDiff, diffViews, emptyDiff, renderView, VIEWS, type Fact, type View } from "@zeta/memory";
-import { MEMORY_PATH } from "../config/config";
+import { MEMORY_PATH } from "@zeta/config";
 import { HELP } from "../input/complete";
 import { readLine } from "../input/editor";
 import { loadCatalog } from "../providers/models-dev";

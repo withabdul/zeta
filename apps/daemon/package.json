@@ -3,7 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "start": "bun run src/index.ts"
+  },
   "dependencies": {
-    "@zeta/core": "workspace:*"
+    "@zeta/claude-agent": "workspace:*",
+    "@zeta/config": "workspace:*",
+    "@zeta/core": "workspace:*",
+    "@zeta/gateway": "workspace:*",
+    "@zeta/memory": "workspace:*",
+    "@zeta/tools": "workspace:*"
   }
 }

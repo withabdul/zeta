@@ -1,5 +1,5 @@
 import type { AgentSdkEngine } from "@zeta/claude-agent";
-import { saveConfig, type CliConfig, type RoleModel } from "../config/config";
+import { saveConfig, type CliConfig, type RoleModel } from "@zeta/config";
 import { closestEffort, effortKey, isEffort, ROLES, type Effort, type ModelRole, type Provider, type ProviderModel } from "../providers/providers";
 import type { Current } from "../views/model-picker";
 import { dim, info } from "./screen";
