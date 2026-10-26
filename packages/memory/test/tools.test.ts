@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { PolicyEngine, type ToolContext, type ToolSpec } from "@zeta/core";
-import { PROFILE_MAX_CHARS, preferenceMap, profileBlock } from "../src/context";
+import { MEMORY_MAX_CHARS, memoryBlock, preferenceMap } from "../src/context";
 import { MemoryStore } from "../src/store";
 import { memoryTools } from "../src/tools";
 
@@ -23,7 +23,7 @@ describe("memory_write", () => {
 
   test("in a guarded session the fact is inferred", async () => {
     await run("memory_write", { subject: "note.car", value: "red" }, true);
-    expect(store.get("note.car")).toMatchObject({ source: "inferred", confidence: 0.5 });
+    expect(store.get("note.car")).toMatchObject({ source: "inferred", confidence: 0.4 });
   });
 
   test("does not change a fact that exists", async () => {
@@ -74,24 +74,35 @@ test("memory_search shows facts and episodes", async () => {
   expect((await run("memory_search", { query: "nothing" })).text).toBe("No memory found");
 });
 
-describe("profile block", () => {
-  test("profile and preferences, no notes", () => {
-    expect(profileBlock(store)).toBeUndefined();
+describe("memory block", () => {
+  test("profile and preferences, no notes without a match", () => {
+    expect(memoryBlock(store)).toBeUndefined();
     store.write({ subject: "profile.name", value: "Abdul", source: "owner_said" });
     store.write({ subject: "pref.reply_language", value: "id", source: "owner_said" });
     store.write({ subject: "note.car", value: "red", source: "owner_said" });
-    expect(profileBlock(store)).toEqual({ label: "memory", text: "profile.name: Abdul\npref.reply_language: id" });
+    expect(memoryBlock(store, "hello")).toEqual({ label: "memory", text: "profile.name: Abdul\npref.reply_language: id" });
     expect(preferenceMap(store)).toEqual(new Map([["pref.reply_language", "id"]]));
     store.write({ subject: "pref.reply_length", value: "short", source: "inferred" });
-    expect(profileBlock(store)!.text).toContain("pref.reply_length: short (inferred)");
+    expect(memoryBlock(store)!.text).toContain("pref.reply_length: short (inferred)");
     // Inferred preferences do not bind tool arguments.
     expect(preferenceMap(store).has("pref.reply_length")).toBe(false);
   });
 
+  test("targeted: facts and episodes that match words of the owner's message", () => {
+    store.write({ subject: "profile.name", value: "Abdul", source: "owner_said" });
+    store.write({ subject: "note.car", value: "red Honda", source: "owner_said" });
+    store.write({ subject: "note.trip", value: "Bali in December", source: "owner_said" });
+    store.addEpisode({ summary: "Booked the car service for the Honda", at: "2026-10-20T00:00:00.000Z" });
+    const text = memoryBlock(store, "When is the Honda service? My car is loud.")!.text;
+    expect(text).toBe("profile.name: Abdul\nrelated:\nnote.car: red Honda\npast episodes:\n2026-10-20: Booked the car service for the Honda");
+    // Common and short words do not match everything.
+    expect(memoryBlock(store, "is it a the and")!.text).toBe("profile.name: Abdul");
+  });
+
   test("is cut at the size limit", () => {
     for (let i = 0; i < 30; i++) store.write({ subject: `pref.rule_${i}`, value: "x".repeat(40), source: "owner_said" });
-    const text = profileBlock(store)!.text;
-    expect(text.length).toBeLessThan(PROFILE_MAX_CHARS + 60);
-    expect(text).toMatch(/\(\d+ more: use memory_search\)$/);
+    const text = memoryBlock(store)!.text;
+    expect(text.length).toBeLessThan(MEMORY_MAX_CHARS + 60);
+    expect(text).toEndWith("(more: use memory_search)");
   });
 });

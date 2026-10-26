@@ -35,13 +35,23 @@ export interface Episode {
   outcome?: string;
 }
 
+export interface Suggestion {
+  id: string;
+  ns: string;
+  subject: string;
+  value: string;
+  source: FactSource;
+  at: string;
+  status: "pending" | "accepted" | "rejected";
+}
+
 export interface FactInput {
   subject: string;
   value: string;
   source: FactSource;
   /** Default: from the subject prefix (profile., pref.), else "note". */
   kind?: FactKind;
-  /** Default: 1 for owner_said, 0.5 for the other sources. */
+  /** Default: 1 for owner_said, 0.4 for the other sources (low, so decay can close them). */
   confidence?: number;
   ns?: string;
 }
@@ -56,7 +66,11 @@ export type WriteResult = { status: "added" | "same" | "replaced"; fact: Fact } 
 
 export const DEFAULT_NS = "main";
 const SUBJECT = /^[a-z]+(\.[a-z0-9_]+)+$/;
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Decay (04): a weak fact that is not the owner's word and has no use in this time is closed. */
+export const DECAY_DAYS = 90;
+const DECAY_CONFIDENCE = 0.5;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS facts (
@@ -97,6 +111,17 @@ CREATE TRIGGER IF NOT EXISTS episodes_au AFTER UPDATE ON episodes BEGIN
   INSERT INTO episodes_fts(episodes_fts, rowid, summary, tags) VALUES ('delete', old.rowid, old.summary, old.tags);
   INSERT INTO episodes_fts(rowid, summary, tags) VALUES (new.rowid, new.summary, new.tags);
 END;
+
+-- Version 2: values that differ from a current fact and are not the owner's word. The owner accepts or rejects them.
+CREATE TABLE IF NOT EXISTS suggestions (
+  id      TEXT PRIMARY KEY,
+  ns      TEXT NOT NULL DEFAULT 'main',
+  subject TEXT NOT NULL,
+  value   TEXT NOT NULL,
+  source  TEXT NOT NULL,
+  at      TEXT NOT NULL,
+  status  TEXT NOT NULL DEFAULT 'pending'
+);
 `;
 
 interface FactRow {
@@ -162,9 +187,15 @@ export function kindOf(subject: string): FactKind {
   return "note";
 }
 
-/** Words of a search text, lowercase. */
-function words(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
+/** Common words (English, Indonesian) that match too much to help a search. */
+const STOP_WORDS = new Set(
+  "the and for you are was but not with this that from have what when where how can will your about into them they then than our out yes ini itu yang dan atau untuk dengan dari ada apa aku gue saya kamu bisa tidak juga sudah akan".split(" "),
+);
+
+/** Search words of a text, lowercase: three letters or more, no common words, no repeats. */
+export function words(text: string): string[] {
+  const all = text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
+  return [...new Set(all.filter((w) => w.length >= 3 && !STOP_WORDS.has(w)))];
 }
 
 export class MemoryStore {
@@ -250,7 +281,7 @@ export class MemoryStore {
           subject: input.subject,
           value,
           source: input.source,
-          confidence: input.confidence ?? (input.source === "owner_said" ? 1 : 0.5),
+          confidence: input.confidence ?? (input.source === "owner_said" ? 1 : 0.4),
           at,
         });
       return { status: old ? "replaced" : "added", fact: this.get(input.subject, ns)! };
@@ -313,6 +344,65 @@ export class MemoryStore {
       .map(toEpisode);
 
     return { facts, episodes };
+  }
+
+  /** Stores a value for the owner to review. Undefined when the same value waits already. */
+  suggest(s: { subject: string; value: string; source: FactSource; ns?: string }): Suggestion | undefined {
+    checkSubject(s.subject);
+    const ns = s.ns ?? DEFAULT_NS;
+    const value = s.value.trim();
+    const waiting = this.db
+      .query<{ id: string }, { ns: string; subject: string; value: string }>(
+        "SELECT id FROM suggestions WHERE ns = $ns AND subject = $subject AND value = $value AND status = 'pending'",
+      )
+      .get({ ns, subject: s.subject, value });
+    if (waiting) return undefined;
+    const suggestion: Suggestion = { id: crypto.randomUUID(), ns, subject: s.subject, value, source: s.source, at: this.now().toISOString(), status: "pending" };
+    this.db
+      .query("INSERT INTO suggestions (id, ns, subject, value, source, at, status) VALUES ($id, $ns, $subject, $value, $source, $at, $status)")
+      .run({ ...suggestion });
+    return suggestion;
+  }
+
+  /** Suggestions that wait for the owner, oldest first. */
+  pending(ns = DEFAULT_NS): Suggestion[] {
+    return this.db
+      .query<Suggestion, { ns: string }>("SELECT * FROM suggestions WHERE ns = $ns AND status = 'pending' ORDER BY at, rowid")
+      .all({ ns });
+  }
+
+  /** The owner accepts: the value becomes the owner's word and replaces the current value. */
+  accept(id: string): WriteResult {
+    const s = this.suggestion(id);
+    return this.db.transaction(() => {
+      this.db.query("UPDATE suggestions SET status = 'accepted' WHERE id = $id").run({ id });
+      return this.write({ subject: s.subject, value: s.value, source: "owner_said", ns: s.ns });
+    })();
+  }
+
+  reject(id: string): void {
+    this.suggestion(id);
+    this.db.query("UPDATE suggestions SET status = 'rejected' WHERE id = $id").run({ id });
+  }
+
+  private suggestion(id: string): Suggestion {
+    const s = this.db.query<Suggestion, { id: string }>("SELECT * FROM suggestions WHERE id = $id AND status = 'pending'").get({ id });
+    if (!s) throw new Error(`no pending suggestion ${id}`);
+    return s;
+  }
+
+  /** Closes weak facts that are not the owner's word and have no use in DECAY_DAYS. Returns how many. */
+  decay(): number {
+    const now = this.now();
+    const before = new Date(now.getTime() - DECAY_DAYS * DAY_MS).toISOString();
+    const r = this.db
+      .query(
+        `UPDATE facts SET valid_to = $at
+         WHERE valid_to IS NULL AND source != 'owner_said' AND confidence < $confidence
+           AND COALESCE(last_used, valid_from) < $before`,
+      )
+      .run({ at: now.toISOString(), confidence: DECAY_CONFIDENCE, before });
+    return r.changes;
   }
 
   close() {

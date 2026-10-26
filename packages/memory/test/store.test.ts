@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +21,7 @@ describe("write rule", () => {
     const r = store.write({ subject: "profile.timezone", value: "Asia/Jakarta", source: "owner_said" });
     expect(r.status).toBe("added");
     expect(r.fact).toMatchObject({ kind: "profile", value: "Asia/Jakarta", source: "owner_said", confidence: 1, ns: "main" });
-    expect(store.write({ subject: "pref.reply_language", value: "id", source: "inferred" }).fact).toMatchObject({ kind: "preference", confidence: 0.5 });
+    expect(store.write({ subject: "pref.reply_language", value: "id", source: "inferred" }).fact).toMatchObject({ kind: "preference", confidence: 0.4 });
     expect(store.write({ subject: "note.car", value: "red", source: "owner_said" }).fact.kind).toBe("note");
   });
 
@@ -111,6 +112,60 @@ describe("search", () => {
     expect(store.search("child").episodes).toHaveLength(0);
     expect(store.search("child", "agent.child").episodes).toHaveLength(1);
   });
+});
+
+describe("suggestions", () => {
+  test("wait once; accept replaces the value as the owner's word; reject keeps it", () => {
+    store.write({ subject: "profile.city", value: "Jakarta", source: "owner_said" });
+    const s = store.suggest({ subject: "profile.city", value: "Bandung", source: "inferred" })!;
+    expect(store.suggest({ subject: "profile.city", value: " Bandung ", source: "inferred" })).toBeUndefined();
+    const other = store.suggest({ subject: "profile.city", value: "Bali", source: "inferred" })!;
+    expect(store.pending().map((x) => x.value)).toEqual(["Bandung", "Bali"]);
+
+    expect(store.accept(s.id)).toMatchObject({ status: "replaced", fact: { value: "Bandung", source: "owner_said" } });
+    store.reject(other.id);
+    expect(store.pending()).toEqual([]);
+    expect(store.get("profile.city")?.value).toBe("Bandung");
+    expect(() => store.accept(other.id)).toThrow("no pending suggestion");
+  });
+});
+
+describe("decay", () => {
+  const day = 24 * 60 * 60 * 1000;
+
+  test("closes old weak facts that are not the owner's word", () => {
+    let t = Date.UTC(2026, 0, 1);
+    const s = new MemoryStore(":memory:", () => new Date(t));
+    s.write({ subject: "note.weak", value: "x", source: "inferred" });
+    s.write({ subject: "note.owner", value: "x", source: "owner_said" });
+    s.write({ subject: "note.used", value: "x", source: "inferred" });
+    t += 60 * day;
+    s.write({ subject: "note.used", value: "x", source: "inferred" }); // used: last_used moves
+    t += 40 * day;
+    expect(s.decay()).toBe(1);
+    expect(s.get("note.weak")).toBeUndefined();
+    expect(s.get("note.owner")).toBeDefined();
+    expect(s.get("note.used")).toBeDefined();
+    s.close();
+  });
+});
+
+test("a version 1 database gets the suggestions table", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zeta-memory-"));
+  const path = join(dir, "memory.db");
+  try {
+    const old = new Database(path);
+    old.run("CREATE TABLE facts (id TEXT PRIMARY KEY, ns TEXT NOT NULL DEFAULT 'main', kind TEXT NOT NULL, subject TEXT NOT NULL, value TEXT NOT NULL, source TEXT NOT NULL, confidence REAL NOT NULL, valid_from TEXT NOT NULL, valid_to TEXT, superseded_by TEXT, last_used TEXT, use_count INTEGER NOT NULL DEFAULT 0)");
+    old.run("INSERT INTO facts (id, kind, subject, value, source, confidence, valid_from) VALUES ('a', 'profile', 'profile.name', 'Abdul', 'owner_said', 1, '2026-10-27')");
+    old.run("PRAGMA user_version = 1");
+    old.close();
+    const s = new MemoryStore(path);
+    expect(s.get("profile.name")?.value).toBe("Abdul");
+    expect(s.suggest({ subject: "profile.name", value: "Abd", source: "inferred" })).toBeDefined();
+    s.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the file keeps facts between opens", () => {

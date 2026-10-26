@@ -1,27 +1,41 @@
 import type { ContextBlock } from "@zeta/core";
-import type { MemoryStore } from "./store";
+import type { Fact, MemoryStore } from "./store";
 
-// Profile block (04): profile and preferences in the per-turn context, after the cache breakpoint.
+// Memory block (04, read path) in the per-turn context, after the cache breakpoint:
+// profile and preferences every turn, then facts and episodes that match words of the owner's message.
 
-/** About 150 tokens. */
-export const PROFILE_MAX_CHARS = 600;
+/** About 250 tokens for the whole block. */
+export const MEMORY_MAX_CHARS = 1000;
+const TARGETED_FACTS = 5;
+const TARGETED_EPISODES = 3;
 
-export function profileBlock(store: MemoryStore, maxChars = PROFILE_MAX_CHARS): ContextBlock | undefined {
-  const facts = [...store.current(undefined, "profile"), ...store.current(undefined, "preference")];
-  if (!facts.length) return undefined;
-  const lines: string[] = [];
+// A fact that is not the owner's word can come from untrusted content (05): mark it.
+const factLine = (f: Fact) => `${f.subject}: ${f.value}${f.source === "owner_said" ? "" : " (inferred)"}`;
+
+export function memoryBlock(store: MemoryStore, ownerText = "", maxChars = MEMORY_MAX_CHARS): ContextBlock | undefined {
+  const profile = [...store.current(undefined, "profile"), ...store.current(undefined, "preference")];
+  const found = ownerText ? store.search(ownerText, undefined, TARGETED_FACTS + profile.length) : { facts: [], episodes: [] };
+  const related = found.facts.filter((f) => f.kind !== "profile" && f.kind !== "preference").slice(0, TARGETED_FACTS);
+  const episodes = found.episodes.slice(0, TARGETED_EPISODES);
+
+  const lines = [
+    ...profile.map(factLine),
+    ...(related.length ? ["related:", ...related.map(factLine)] : []),
+    ...(episodes.length ? ["past episodes:", ...episodes.map((e) => `${e.at.slice(0, 10)}: ${e.summary}`)] : []),
+  ];
+  if (!lines.length) return undefined;
+
+  const kept: string[] = [];
   let size = 0;
-  for (const f of facts) {
-    // A fact that is not the owner's word can come from untrusted content (05): mark it.
-    const line = `${f.subject}: ${f.value}${f.source === "owner_said" ? "" : " (inferred)"}`;
+  for (const line of lines) {
     if (size + line.length > maxChars) {
-      lines.push(`(${facts.length - lines.length} more: use memory_search)`);
+      kept.push("(more: use memory_search)");
       break;
     }
-    lines.push(line);
+    kept.push(line);
     size += line.length + 1;
   }
-  return { label: "memory", text: lines.join("\n") };
+  return { label: "memory", text: kept.join("\n") };
 }
 
 /** The owner's current preferences as a map, for Session.prefs (preference binding, 04). Inferred ones do not bind tools. */
