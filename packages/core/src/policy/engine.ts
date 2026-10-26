@@ -1,5 +1,5 @@
 import type { ToolSpec } from "../tools";
-import type { Mode } from "../types";
+import type { Mode, Trust } from "../types";
 import { ProtectedRules } from "./protected";
 import { splitShell } from "./shell";
 
@@ -9,6 +9,8 @@ export interface PolicyContext {
   mode: Mode;
   guarded: boolean;
   cwd: string;
+  /** Sender of the session. Undefined = the owner. */
+  sender?: Trust;
 }
 
 /** Owner rules, data not prompt text (05). First match wins. */
@@ -31,6 +33,11 @@ export class PolicyEngine {
     // 1. Mask, do not remove (02).
     if (!spec.modes.includes(ctx.mode)) {
       return { kind: "deny", reason: `tool_not_available_in_mode: ${ctx.mode}` };
+    }
+
+    // Senders other than the owner cannot do external or destructive actions (05). Approval cannot change this.
+    if (ctx.sender && ctx.sender !== "owner" && (spec.risk === "external" || spec.risk === "destructive")) {
+      return { kind: "deny", reason: `sender_not_owner: ${spec.risk} action` };
     }
 
     // 2. Hard deny and always-approval actions (D4). Owner rules cannot override these.

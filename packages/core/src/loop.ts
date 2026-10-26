@@ -31,7 +31,7 @@ export interface LoopDeps {
 }
 
 export interface TurnResult {
-  status: "done" | "budget" | "loop" | "error";
+  status: "done" | "budget" | "loop" | "error" | "stopped";
   text: string;
   steps: number;
   costUsd: number;
@@ -40,7 +40,7 @@ export interface TurnResult {
 
 type ToolMessage = Extract<Message, { role: "tool" }>;
 
-export async function runTurn(deps: LoopDeps, s: Session, userText: string): Promise<TurnResult> {
+export async function runTurn(deps: LoopDeps, s: Session, userText: string, signal?: AbortSignal): Promise<TurnResult> {
   const budget = new Budget(deps.limits ?? limitsFor(s.mode));
   const guard = new LoopGuard();
   const result = (status: TurnResult["status"], text: string, reason?: string): TurnResult => ({
@@ -54,6 +54,7 @@ export async function runTurn(deps: LoopDeps, s: Session, userText: string): Pro
   s.history.push({ role: "user", content: userText });
 
   while (true) {
+    if (signal?.aborted) return result("stopped", "", "stopped by the owner");
     let res;
     try {
       res = await deps.provider.generate({
@@ -97,7 +98,7 @@ async function executeCall(deps: LoopDeps, s: Session, call: ToolCall): Promise<
   const parsed = deps.registry.parse(spec, call.args, ctx);
   if (!parsed.ok) return toolMessage(call, parsed.error, true);
 
-  const decision = deps.policy.check(spec, parsed.args, { mode: s.mode, guarded: s.guarded, cwd: s.cwd });
+  const decision = deps.policy.check(spec, parsed.args, { mode: s.mode, guarded: s.guarded, cwd: s.cwd, sender: s.trust });
   if (decision.kind === "deny") return toolMessage(call, `denied: ${decision.reason}`, true);
   if (decision.kind === "ask") {
     const ok = await deps.approve({

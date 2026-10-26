@@ -110,3 +110,22 @@ describe("modes and guarded mode", () => {
     expect(sh("bun install", g)).toBe("ask");
   });
 });
+
+describe("sender trust (05)", () => {
+  const allowAll = new PolicyEngine([{ tool: "*", decision: "allow" }]);
+  const c: PolicyContext = { ...ctx, mode: "assistant" };
+
+  test("an allowed sender cannot do external actions, even with an allow rule", () => {
+    const d = allowAll.check(sendMessage, { to: "x", text: "y" }, { ...c, sender: "allowed-sender" });
+    expect(d).toEqual({ kind: "deny", reason: "sender_not_owner: external action" });
+  });
+
+  test("the owner, or no sender, keeps the normal rules", () => {
+    expect(allowAll.check(sendMessage, { to: "x", text: "y" }, { ...c, sender: "owner" }).kind).toBe("allow");
+    expect(allowAll.check(sendMessage, { to: "x", text: "y" }, c).kind).toBe("allow");
+  });
+
+  test("an allowed sender can still use read tools", () => {
+    expect(allowAll.check(readFile, { path: "src/app.ts" }, { ...c, sender: "allowed-sender" }).kind).toBe("allow");
+  });
+});

@@ -134,6 +134,35 @@ describe("AgentSdkEngine", () => {
     ]).runTurn(s, "fix it");
     expect(r).toMatchObject({ status: "budget", reason: "error_max_turns" });
   });
+
+  test("an abort of the signal stops the query and the turn", async () => {
+    const queryFn = ((args: { options: { abortController: AbortController } }) =>
+      (async function* () {
+        yield { type: "system", subtype: "init", session_id: "abc" };
+        await new Promise((r) => args.options.abortController.signal.addEventListener("abort", r));
+        throw new Error("aborted");
+      })()) as unknown as typeof query;
+    const stop = new AbortController();
+    const s = new Session("s1", "assistant", process.cwd());
+    const turn = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(s, "hi", stop.signal);
+    await Bun.sleep(0);
+    stop.abort();
+    expect(await turn).toMatchObject({ status: "stopped" });
+  });
+
+  test("an aborted signal runs no query", async () => {
+    let called = false;
+    const queryFn = ((args: never) => ((called = true), fakeQuery([])(args))) as unknown as typeof query;
+    const stop = new AbortController();
+    stop.abort();
+    const r = await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(
+      new Session("s1", "assistant", process.cwd()),
+      "hi",
+      stop.signal,
+    );
+    expect(r.status).toBe("stopped");
+    expect(called).toBe(false);
+  });
 });
 
 describe("complete", () => {

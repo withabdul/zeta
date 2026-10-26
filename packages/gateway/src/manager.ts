@@ -1,0 +1,162 @@
+import type { Session, TurnResult } from "@zeta/core";
+import type { Approvals } from "./approvals";
+import type { SessionStore } from "./store";
+import { sessionKey, type ChannelAdapter, type InboundEvent } from "./types";
+
+// Maps events to sessions and runs one turn at a time per session (06).
+
+export interface ManagerOptions {
+  adapters: ChannelAdapter[];
+  store: SessionStore;
+  approvals: Approvals;
+  /** A new session for the first message of a chat. */
+  newSession: (e: InboundEvent) => Session;
+  /** Current owner preferences for a session that loads from the store. */
+  prefs?: () => Map<string, string>;
+  /** Runs one turn with the engine for the session's trust level. */
+  runTurn: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>;
+  /** After a turn that is done (memory writer). */
+  afterTurn?: (s: Session, ownerText: string, r: TurnResult) => void;
+  log?: (line: string) => void;
+}
+
+interface Live {
+  session: Session;
+  queue: string[];
+  /** Set while a turn runs. */
+  turn?: AbortController;
+}
+
+export const HELP = [
+  "Commands:",
+  "/stop: stop the current turn and clear the queue",
+  "/new: start a new session",
+  "/status: show the session state",
+].join("\n");
+
+export class SessionManager {
+  private readonly live = new Map<string, Live>();
+  private readonly adapters: Map<string, ChannelAdapter>;
+  private readonly log: (line: string) => void;
+
+  constructor(private readonly o: ManagerOptions) {
+    this.adapters = new Map(o.adapters.map((a) => [a.channel, a]));
+    this.log = o.log ?? (() => {});
+  }
+
+  /** Never waits for a turn: a channel that handles updates in order must not block on it. */
+  handle = (e: InboundEvent): void => {
+    if (e.kind === "approval") return this.approval(e);
+    if (e.kind === "command") return void this.command(e).catch((err) => this.log(`command failed: ${message(err)}`));
+    if (e.kind === "message" && e.text?.trim()) return this.enqueue(e, e.text);
+  };
+
+  /** Sessions in memory, for the memory writer to refresh preferences. */
+  sessions(): Session[] {
+    return [...this.live.values()].map((l) => l.session);
+  }
+
+  /** Stops all turns (daemon stop). */
+  stopAll() {
+    for (const l of this.live.values()) {
+      l.queue.length = 0;
+      l.turn?.abort();
+    }
+  }
+
+  private approval(e: InboundEvent) {
+    // Only the owner approves (05). allowed-sender and agent messages cannot.
+    if (e.sender.trust !== "owner" || !e.approval) return;
+    const known = this.o.approvals.resolve(e.approval.id, e.approval.ok);
+    this.log(`approval ${e.approval.id}: ${known ? (e.approval.ok ? "approved" : "denied") : "unknown or expired"}`);
+    if (!known) void this.reply(e, `Approval ${e.approval.id} is closed already.`);
+  }
+
+  private async command(e: InboundEvent) {
+    const name = (e.text ?? "").trim().split(/\s+/)[0]!.toLowerCase().replace(/@.*$/, "");
+    const key = sessionKey(e);
+    const l = this.live.get(key);
+    if (name === "/stop") {
+      const running = Boolean(l?.turn);
+      if (l) l.queue.length = 0;
+      l?.turn?.abort();
+      return this.reply(e, running ? "Stopping the turn." : "No turn runs.");
+    }
+    if (name === "/new") {
+      if (l) {
+        l.queue.length = 0;
+        l.turn?.abort();
+      }
+      this.live.delete(key);
+      this.o.store.remove(key);
+      return this.reply(e, "New session. The next message starts it.");
+    }
+    if (name === "/status") {
+      const s = l?.session ?? this.o.store.load(key);
+      if (!s) return this.reply(e, "No session yet.");
+      const lines = [
+        `Session: ${s.id}`,
+        `Mode: ${s.mode}`,
+        `Turn: ${l?.turn ? "running" : "idle"}`,
+        `Queued: ${l?.queue.length ?? 0}`,
+        `Guarded: ${s.guarded ? "yes" : "no"}`,
+        `Cost: $${s.engine.costUsd.toFixed(4)}`,
+      ];
+      return this.reply(e, lines.join("\n"));
+    }
+    // Telegram sends /start when a chat opens.
+    return this.reply(e, HELP);
+  }
+
+  private enqueue(e: InboundEvent, text: string) {
+    const key = sessionKey(e);
+    let l = this.live.get(key);
+    if (!l) {
+      const session = this.o.store.load(key, this.o.prefs?.()) ?? this.o.newSession(e);
+      l = { session, queue: [] };
+      this.live.set(key, l);
+    }
+    l.queue.push(text);
+    if (!l.turn) void this.drain(e, key, l);
+  }
+
+  private async drain(e: InboundEvent, key: string, l: Live) {
+    while (l.queue.length) {
+      const text = l.queue.shift()!;
+      const turn = (l.turn = new AbortController());
+      let r: TurnResult;
+      try {
+        r = await this.o.runTurn(l.session, text, turn.signal);
+      } catch (err) {
+        r = { status: "error", text: "", steps: 0, costUsd: 0, reason: message(err) };
+      } finally {
+        l.turn = undefined;
+      }
+      // /new removed the session while the turn ran: do not save it again.
+      if (this.live.get(key) === l) this.o.store.save(key, l.session);
+      this.log(`${key} turn ${r.status} · ${r.steps} steps · $${r.costUsd.toFixed(4)}`);
+      await this.reply(e, replyText(r));
+      if (r.status === "done") this.o.afterTurn?.(l.session, text, r);
+    }
+  }
+
+  private async reply(e: InboundEvent, text: string) {
+    const adapter = this.adapters.get(e.channel);
+    if (!adapter) return this.log(`no adapter for channel ${e.channel}`);
+    try {
+      await adapter.send(e.conversationId, { text });
+    } catch (err) {
+      this.log(`send to ${sessionKey(e)} failed: ${message(err)}`);
+    }
+  }
+}
+
+/** The text the owner sees for a turn result. */
+export function replyText(r: TurnResult): string {
+  if (r.status === "done") return r.text || "(no text)";
+  if (r.status === "stopped") return "Stopped.";
+  const why = r.reason ? `: ${r.reason}` : "";
+  return [r.text, `Turn ended (${r.status}${why}).`].filter(Boolean).join("\n\n");
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));

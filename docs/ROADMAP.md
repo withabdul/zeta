@@ -40,9 +40,22 @@ Next steps:
 
 ### 2. Gateway and Telegram — `packages/gateway`, `packages/scheduler`, `apps/daemon` (06, D10)
 
-- Daemon process, sessions per channel.
-- Telegram channel with sender allowlist (D2).
-- Heartbeat, triggers, interrupt policy.
+Step 1 (done):
+- `packages/config`: `~/.zeta/config.json` and keys, shared by the CLI and the daemon.
+- `InboundEvent`, `ChannelAdapter`; session manager with one serial queue per chat, `/stop`, `/new`, `/status`.
+- Sessions in SQLite (`~/.zeta/gateway.db`): mode, trust, guarded mode, Agent SDK session ID to resume.
+- Telegram adapter (grammY): private chats only, sender allowlist (D2), unknown senders get no reply.
+- Owner approvals in Telegram with buttons; timeout 5 minutes = deny. Only the owner can approve.
+- Allowed senders: chat mode, no owner memory, no file or shell tools; policy denies external and destructive tools for them.
+- `Engine.runTurn` takes an abort signal (`/stop`). Turn status `stopped`.
+
+Next steps:
+- Scheduler (`packages/scheduler`): heartbeat, cron, follow-ups, interrupt policy (quiet hours, rate limit, digest).
+- Background tasks and `/tasks` (needs subagents, 07).
+- Idle session compaction. History of the Zeta engine in SQLite (the Agent SDK keeps its own history now).
+- Markdown to Telegram format. Files and images.
+- CLI as a client of the daemon.
+- `packages/runner`: shell runner with a clean environment, timeout and output limit. Needed for item 4, where Zeta runs shell commands itself.
 
 ### 3. CLI and tools polish — `apps/cli`, `packages/tools`
 

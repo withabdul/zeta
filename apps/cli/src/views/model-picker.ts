@@ -12,7 +12,7 @@ import {
   type ProviderModel,
   type ProviderState,
 } from "../providers/providers";
-import { saveKey } from "../config/secrets";
+import { saveKey } from "@zeta/config";
 import { paint, type Role } from "../ui/theme";
 
 // Full-screen /model picker: provider | model | info. Raw stdin on the alternate screen, no TUI library (RAM, 00).

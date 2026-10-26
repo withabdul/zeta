@@ -138,4 +138,15 @@ describe("runTurn", () => {
     expect(r).toMatchObject({ status: "budget", reason: "max_steps" });
     expect(session.history.at(-1)).toMatchObject({ role: "tool", content: "skipped: max_steps" });
   });
+
+  test("an aborted signal stops the turn before the next model call", async () => {
+    const stop = new AbortController();
+    const { deps, provider, session } = setup(
+      [call("web_fetch", { url: "https://example.com" }), call("send_message", { text: "x" }), { text: "never" }],
+      async () => (stop.abort(), false),
+    );
+    const r = await runTurn(deps, session, "hi", stop.signal);
+    expect(r).toMatchObject({ status: "stopped", steps: 2 });
+    expect(provider.requests).toHaveLength(2);
+  });
 });
