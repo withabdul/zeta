@@ -34,7 +34,15 @@ describe("parseCommand", () => {
     });
     expect(parseCommand("/memory forget note.car")).toEqual({ kind: "memory", action: "forget", subject: "note.car" });
     expect(parseCommand("/memory history profile.timezone")).toEqual({ kind: "memory", action: "history", subject: "profile.timezone" });
-    for (const bad of ["/memory set pref.x", "/memory forget", "/memory forget a b", "/memory drop x"]) {
+    expect(parseCommand("/memory auto")).toEqual({ kind: "memory", action: "auto" });
+    expect(parseCommand("/memory auto on")).toEqual({ kind: "memory", action: "auto", on: true });
+    expect(parseCommand("/memory auto off")).toEqual({ kind: "memory", action: "auto", on: false });
+    expect(parseCommand("/memory accept 2")).toEqual({ kind: "memory", action: "accept", n: 2 });
+    expect(parseCommand("/memory reject 1")).toEqual({ kind: "memory", action: "reject", n: 1 });
+    for (const action of ["review", "export", "import", "help"]) {
+      expect(parseCommand(`/memory ${action}`)).toEqual({ kind: "memory", action } as never);
+    }
+    for (const bad of ["/memory set pref.x", "/memory forget", "/memory forget a b", "/memory drop x", "/memory auto maybe", "/memory accept 0", "/memory accept x", "/memory review now"]) {
       expect(parseCommand(bad)).toHaveProperty("error");
     }
   });

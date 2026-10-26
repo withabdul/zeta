@@ -206,6 +206,8 @@ export function readLine(
     initial?: string;
     /** Ctrl+O; the line comes back when it resolves. */
     onCtrlO?: () => Promise<void>;
+    /** Gets a function that prints above the line while it reads, and undefined when the read ends. */
+    onPrint?: (print: ((text: string) => void) | undefined) => void;
   } = {},
 ): Promise<string | null> {
   const stdin = process.stdin;
@@ -227,6 +229,7 @@ export function readLine(
     const render = (final = false) => screen.draw(state, (cols) => listLines(state, cols), final);
 
     const finish = (result: string | null) => {
+      opts.onPrint?.(undefined);
       render(true);
       out.write("\n");
       stdin.off("keypress", onKey);
@@ -256,6 +259,11 @@ export function readLine(
     stdin.resume();
     stdin.on("keypress", onKey);
     render();
+    opts.onPrint?.((text) => {
+      screen.erase();
+      console.log(text);
+      render();
+    });
   });
 }
 

@@ -1,8 +1,12 @@
-import type { Fact } from "@zeta/memory";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { applyDiff, diffViews, emptyDiff, renderView, VIEWS, type Fact, type View } from "@zeta/memory";
+import { MEMORY_PATH } from "../config/config";
 import { HELP } from "../input/complete";
+import { readLine } from "../input/editor";
 import { loadCatalog } from "../providers/models-dev";
 import { isEffort } from "../providers/providers";
-import { parseCommand, type Command } from "../ui/format";
+import { MEMORY_USAGE, parseCommand, type Command } from "../ui/format";
 import { paint } from "../ui/theme";
 import { openModelPicker } from "../views/model-picker";
 import type { App } from "./app";
@@ -15,31 +19,91 @@ const factLine = (f: Fact) => {
   return `  ${paint(f.subject, "accent")} = ${f.value} ${dim(`(${f.source}, ${f.validFrom.slice(0, 10)}${until})`)}`;
 };
 
+/** /memory export writes the views; /memory import shows the owner's edits and applies them after a yes. */
+async function viewsCommand(app: App, action: "export" | "import") {
+  const dir = dirname(MEMORY_PATH);
+  if (action === "export") {
+    mkdirSync(dir, { recursive: true });
+    for (const v of VIEWS) writeFileSync(join(dir, v.file), renderView(app.memory, v));
+    return console.log(info("memory", `wrote ${VIEWS.map((v) => join(dir, v.file)).join(", ")}`));
+  }
+  const texts: Partial<Record<View["file"], string>> = {};
+  for (const v of VIEWS) {
+    const path = join(dir, v.file);
+    if (existsSync(path)) texts[v.file] = readFileSync(path, "utf8");
+  }
+  if (!Object.keys(texts).length) return console.log(err(`no ${VIEWS.map((v) => v.file).join(" or ")} in ${dir}: run /memory export first`));
+  const d = diffViews(app.memory, texts);
+  if (emptyDiff(d)) return console.log(dim("no changes"));
+  for (const a of d.added) console.log(`  ${paint("+", "ok")} ${a.subject} = ${a.value}`);
+  for (const c of d.changed) console.log(`  ${paint("~", "warn")} ${c.subject} = ${c.value} ${dim(`(was ${c.from})`)}`);
+  for (const r of d.removed) console.log(`  ${paint("-", "err")} ${r.subject} ${dim(`(was ${r.from})`)}`);
+  const answer = await readLine(paint("apply? [y/N] ", "warn"));
+  if (!/^y(es)?$/i.test(answer?.trim() ?? "")) return console.log(dim("not applied"));
+  applyDiff(app.memory, d);
+  app.refreshPrefs();
+  console.log(info("memory", `+${d.added.length} ~${d.changed.length} -${d.removed.length}`));
+}
+
 /** /memory: the owner reads and changes memory directly. A change here is the owner's word. */
-function memoryCommand(app: App, cmd: Extract<Command, { kind: "memory" }>) {
+async function memoryCommand(app: App, cmd: Extract<Command, { kind: "memory" }>) {
   const { memory } = app;
-  if (cmd.error) return console.log(err(cmd.error));
   try {
     switch (cmd.action) {
       case undefined: {
+        if (cmd.error) return console.log(err(cmd.error));
         const facts = memory.current();
-        if (!facts.length) return console.log(dim("memory is empty"));
-        return console.log(facts.map(factLine).join("\n"));
+        const waiting = memory.pending().length;
+        console.log(facts.length ? facts.map(factLine).join("\n") : dim("memory is empty"));
+        console.log(dim(`writer ${app.memoryAuto ? "on" : "off"}${waiting ? ` · ${waiting} suggestions (/memory review)` : ""} · /memory help`));
+        return;
       }
       case "set": {
-        const r = memory.write({ subject: cmd.subject!, value: cmd.value!, source: "owner_said" });
+        const r = memory.write({ subject: cmd.subject, value: cmd.value, source: "owner_said" });
         app.refreshPrefs();
         return console.log(info("memory", `${r.status}: ${r.fact.subject}`));
       }
       case "forget":
-        if (!memory.invalidate(cmd.subject!)) return console.log(err(`no current fact for ${cmd.subject}`));
+        if (!memory.invalidate(cmd.subject)) return console.log(err(`no current fact for ${cmd.subject}`));
         app.refreshPrefs();
         return console.log(info("memory", `forgot: ${cmd.subject}`));
       case "history": {
-        const facts = memory.history(cmd.subject!);
+        const facts = memory.history(cmd.subject);
         if (!facts.length) return console.log(err(`no fact for ${cmd.subject}`));
         return console.log(facts.map(factLine).join("\n"));
       }
+      case "auto": {
+        if (cmd.on !== undefined) app.setMemoryAuto(cmd.on);
+        console.log(info("memory writer", app.memoryAuto ? "on" : "off"));
+        if (app.memoryAuto) console.log(dim(`one ${app.models.role("smol").model ?? "default"} call after each turn · set the smol model in /model (r)`));
+        return;
+      }
+      case "review": {
+        const list = memory.pending();
+        if (!list.length) return console.log(dim("no suggestions"));
+        list.forEach((s, i) => {
+          const now = memory.get(s.subject, s.ns)?.value;
+          console.log(`  ${paint(`${i + 1}.`, "accent")} ${s.subject} = ${s.value} ${dim(`(${s.source}; now: ${now ?? "none"})`)}`);
+        });
+        return console.log(dim("/memory accept <n> · /memory reject <n>"));
+      }
+      case "accept":
+      case "reject": {
+        const s = memory.pending()[cmd.n - 1];
+        if (!s) return console.log(err(`no suggestion ${cmd.n}: see /memory review`));
+        if (cmd.action === "reject") {
+          memory.reject(s.id);
+          return console.log(info("memory", `rejected: ${s.subject} = ${s.value}`));
+        }
+        const r = memory.accept(s.id);
+        app.refreshPrefs();
+        return console.log(info("memory", `${r.status}: ${s.subject} = ${s.value}`));
+      }
+      case "help":
+        return console.log(dim(MEMORY_USAGE));
+      case "export":
+      case "import":
+        return await viewsCommand(app, cmd.action);
     }
   } catch (e) {
     console.log(err(e instanceof Error ? e.message : String(e)));

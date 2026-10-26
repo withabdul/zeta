@@ -40,7 +40,13 @@ export async function runRepl(app: App) {
       line = auto.line;
       console.log(`${PROMPT}${line} ${dim(`(${auto.from})`)}`);
     } else {
-      line = await readLine(PROMPT, { suggest: app.hints, history: app.history, initial: app.draft, onCtrlO: app.screen.showTranscript });
+      line = await readLine(PROMPT, {
+        suggest: app.hints,
+        history: app.history,
+        initial: app.draft,
+        onCtrlO: app.screen.showTranscript,
+        onPrint: app.screen.setIdle,
+      });
       app.draft = "";
       if (line === null) break;
       app.remember(line);
@@ -86,4 +92,5 @@ async function runTurn(app: App, prompt: string, text: string) {
   app.totalUsd += r.costUsd;
   if (r.text && !app.turnText) console.log(renderMarkdown(r.text));
   console.log(paint(resultLine(r, app.totalUsd, s.guarded), r.status === "done" ? "muted" : "err"));
+  if (r.status === "done") app.writeMemory(text, r.text);
 }

@@ -22,8 +22,20 @@ export class Screen {
     this.tools = tools;
   }
 
-  /** Prints above the input line while a turn runs. */
-  show = (text: string) => (transcriptOpen() || !this.live ? say(text) : this.live.print(text));
+  /** Prints above the prompt while it waits for the owner (background work such as the memory writer). */
+  idle: ((text: string) => void) | undefined;
+
+  /** Prints above the input line while a turn runs, or above the waiting prompt. */
+  show = (text: string) => {
+    if (transcriptOpen()) return say(text);
+    if (this.live) return this.live.print(text);
+    if (this.idle) return this.idle(text);
+    say(text);
+  };
+
+  setIdle = (print: ((text: string) => void) | undefined) => {
+    this.idle = print;
+  };
 
   showTranscript = () => {
     if (this.viewing) return this.viewing;

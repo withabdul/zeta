@@ -1,8 +1,8 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
 import { OutputStore, PolicyEngine, Session, ToolRegistry, type Mode } from "@zeta/core";
-import { MemoryStore, memoryTools, preferenceMap, profileBlock } from "@zeta/memory";
+import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
 import { globTool } from "@zeta/tools";
-import { loadConfig, MEMORY_PATH } from "../config/config";
+import { loadConfig, MEMORY_PATH, saveConfig } from "../config/config";
 import { loadKeys } from "../config/secrets";
 import { suggest } from "../input/complete";
 import { anthropicProvider } from "../providers/providers";
@@ -10,7 +10,7 @@ import { renderMarkdown } from "../ui/markdown";
 import { callLine, doneLine, ToolLog } from "../views/tool-log";
 import { Inbox } from "./inbox";
 import { ModelState } from "./model-state";
-import { Screen } from "./screen";
+import { err, info, Screen } from "./screen";
 
 export interface AppOptions {
   mode: Mode;
@@ -37,12 +37,17 @@ export class App {
   lastCall: string | undefined;
   /** Text typed while the agent worked and not sent; it comes back in the next prompt. */
   draft = "";
+  /** The memory writer runs after each turn. */
+  memoryAuto: boolean;
+  private memoryRuns: Promise<void> = Promise.resolve();
   private readonly cwd: string;
 
   constructor(opts: AppOptions) {
     const config = loadConfig();
     const keys = loadKeys();
     this.cwd = opts.cwd;
+    this.memoryAuto = config.memoryAuto ?? false;
+    this.memory.decay();
     this.inbox = new Inbox(this.screen, config.steer ?? true);
     this.engine = new AgentSdkEngine({
       registry: this.registry,
@@ -52,8 +57,8 @@ export class App {
       model: opts.model ?? config.model,
       apiKey: keys.anthropic,
       steer: this.inbox.takeSteer,
-      dynamic: () => {
-        const block = profileBlock(this.memory);
+      dynamic: (_s, userText) => {
+        const block = memoryBlock(this.memory, userText);
         return block ? [block] : [];
       },
       onMessage: (msg) => {
@@ -80,6 +85,31 @@ export class App {
 
   newSession(mode: Mode) {
     return new Session(crypto.randomUUID(), mode, this.cwd, preferenceMap(this.memory));
+  }
+
+  /**
+   * After a turn: the memory writer runs in the background with the smol model, one run at a time.
+   * Off unless the owner turns it on (/memory auto on): each run is one model call.
+   */
+  writeMemory(ownerText: string, replyText: string) {
+    if (!this.memoryAuto) return;
+    const s = this.session;
+    const { model, effort } = this.models.role("smol");
+    this.memoryRuns = this.memoryRuns.then(async () => {
+      try {
+        const r = await writeMemory(this.memory, this.engine, { ownerText, replyText, guarded: s.guarded, sessionId: s.id, model, effort });
+        this.totalUsd += r.costUsd;
+        const line = reportLine(r);
+        if (line) this.screen.show(info("memory", line));
+      } catch (e) {
+        this.screen.show(err(`memory writer: ${e instanceof Error ? e.message : String(e)}`));
+      }
+    });
+  }
+
+  setMemoryAuto(on: boolean) {
+    this.memoryAuto = on;
+    saveConfig({ memoryAuto: on });
   }
 
   /** After the owner changes memory, so preference binding uses the new values in this session. */

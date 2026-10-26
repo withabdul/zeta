@@ -9,7 +9,12 @@ export type Command =
   | { kind: "effort"; effort?: string }
   | { kind: "queue"; text?: string }
   | { kind: "steer"; on?: boolean; error?: string }
-  | { kind: "memory"; action?: "set" | "forget" | "history"; subject?: string; value?: string; error?: string }
+  | { kind: "memory"; error?: string; action?: undefined }
+  | { kind: "memory"; action: "set"; subject: string; value: string }
+  | { kind: "memory"; action: "forget" | "history"; subject: string }
+  | { kind: "memory"; action: "auto"; on?: boolean }
+  | { kind: "memory"; action: "accept" | "reject"; n: number }
+  | { kind: "memory"; action: "review" | "export" | "import" | "help" }
   | { kind: "new" }
   | { kind: "cost" }
   | { kind: "help" }
@@ -53,19 +58,43 @@ export function parseCommand(line: string): Command {
   }
 }
 
-const MEMORY_USAGE = "use /memory, /memory set <subject> <value>, /memory forget <subject> or /memory history <subject>";
+export const MEMORY_USAGE = [
+  "/memory                        list current facts",
+  "/memory set <subject> <value>  save a fact as your word",
+  "/memory forget <subject>       forget a fact",
+  "/memory history <subject>      old and current values",
+  "/memory review                 suggestions from the memory writer",
+  "/memory accept|reject <n>      accept or reject suggestion n",
+  "/memory auto [on|off]          memory writer after each turn (smol model)",
+  "/memory export|import          ~/.zeta/USER.md and MEMORY.md",
+].join("\n");
 
-/** The part of a /memory line after the command name. The value is the full rest of the line. */
+/** The part of a /memory line after the command name. The value of set is the full rest of the line. */
 function parseMemory(rest: string): Command {
   if (!rest) return { kind: "memory" };
-  const [action = "", subject, ...value] = rest.split(/\s+/);
-  if (action === "set") {
-    return subject && value.length ? { kind: "memory", action, subject, value: value.join(" ") } : { kind: "memory", error: MEMORY_USAGE };
+  const [action = "", arg, ...more] = rest.split(/\s+/);
+  const bad: Command = { kind: "memory", error: MEMORY_USAGE };
+  switch (action) {
+    case "set":
+      return arg && more.length ? { kind: "memory", action, subject: arg, value: more.join(" ") } : bad;
+    case "forget":
+    case "history":
+      return arg && !more.length ? { kind: "memory", action, subject: arg } : bad;
+    case "auto":
+      if (arg === undefined) return { kind: "memory", action };
+      return (arg === "on" || arg === "off") && !more.length ? { kind: "memory", action, on: arg === "on" } : bad;
+    case "accept":
+    case "reject": {
+      const n = Number(arg);
+      return Number.isInteger(n) && n >= 1 && !more.length ? { kind: "memory", action, n } : bad;
+    }
+    case "review":
+    case "export":
+    case "import":
+    case "help":
+      return arg === undefined ? { kind: "memory", action } : bad;
   }
-  if (action === "forget" || action === "history") {
-    return subject && !value.length ? { kind: "memory", action, subject } : { kind: "memory", error: MEMORY_USAGE };
-  }
-  return { kind: "memory", error: MEMORY_USAGE };
+  return bad;
 }
 
 /** One line, cut at max characters. */
