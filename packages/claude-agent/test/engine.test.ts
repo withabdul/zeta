@@ -136,6 +136,38 @@ describe("AgentSdkEngine", () => {
   });
 });
 
+describe("complete", () => {
+  const result = (extra: object) => ({ type: "result", subtype: "success", result: "", num_turns: 1, total_cost_usd: 0.002, session_id: "c", ...extra });
+  const req = { model: "haiku", effort: "low", system: "Extract.", prompt: "my name is Abdul", schema: { type: "object" } };
+
+  test("no tools, not saved, with the schema; returns the structured output and cost", async () => {
+    const calls: { prompt: string; options: Record<string, unknown> }[] = [];
+    const queryFn = ((args: (typeof calls)[number]) => {
+      calls.push(args);
+      return fakeQuery([result({ structured_output: { name: "Abdul" } })])(args as never);
+    }) as unknown as typeof query;
+    const e = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn });
+    expect(await e.complete(req)).toEqual({ data: { name: "Abdul" }, costUsd: 0.002 });
+    expect(calls[0]!.prompt).toBe("my name is Abdul");
+    expect(calls[0]!.options).toMatchObject({
+      model: "haiku",
+      effort: "low",
+      tools: [],
+      persistSession: false,
+      settingSources: [],
+      systemPrompt: "Extract.",
+      outputFormat: { type: "json_schema", schema: { type: "object" } },
+    });
+    expect(calls[0]!.options.mcpServers).toBeUndefined();
+  });
+
+  test("an error result or no structured output throws", async () => {
+    await expect(engine([result({ subtype: "error_max_structured_output_retries" })]).complete(req)).rejects.toThrow("error_max_structured_output_retries");
+    await expect(engine([result({})]).complete(req)).rejects.toThrow("no structured output");
+    await expect(engine([]).complete(req)).rejects.toThrow("no result");
+  });
+});
+
 describe("prompt", () => {
   test("the core prompt has no per-turn values, so the cached prefix stays the same", () => {
     expect(CORE_PROMPT).not.toContain(process.cwd());

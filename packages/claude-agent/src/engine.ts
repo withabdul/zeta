@@ -11,6 +11,9 @@ import {
 import {
   limitsFor,
   type ApprovalRequest,
+  type CompleteRequest,
+  type CompleteResult,
+  type Completer,
   type ContextBlock,
   type Engine,
   type Limits,
@@ -80,7 +83,10 @@ export interface EngineInfo {
   account: AccountInfo;
 }
 
-export class AgentSdkEngine implements Engine {
+const COMPLETE_MAX_TURNS = 3;
+const COMPLETE_MAX_USD = 0.1;
+
+export class AgentSdkEngine implements Engine, Completer {
   readonly name = "claude-agent-sdk";
   /** The model for the next turn. Undefined = the SDK default. */
   model: string | undefined;
@@ -129,6 +135,40 @@ export class AgentSdkEngine implements Engine {
       stop();
       q.close();
     }
+  }
+
+  /**
+   * One call without tools that returns JSON for the schema (Completer). Same isolation as a turn;
+   * the session is not saved. The SDK checks the answer against the schema.
+   */
+  async complete(req: CompleteRequest): Promise<CompleteResult> {
+    const options: Options = {
+      cwd: process.cwd(),
+      model: req.model,
+      effort: req.effort as EffortLevel | undefined,
+      settingSources: [],
+      strictMcpConfig: true,
+      tools: [],
+      persistSession: false,
+      outputFormat: { type: "json_schema", schema: req.schema },
+      // Structured output may need a retry turn.
+      maxTurns: COMPLETE_MAX_TURNS,
+      maxBudgetUsd: COMPLETE_MAX_USD,
+      systemPrompt: req.system,
+      env: childEnv(this.apiKey),
+    };
+    let result: Extract<SDKMessage, { type: "result" }> | undefined;
+    try {
+      for await (const msg of (this.o.queryFn ?? query)({ prompt: req.prompt, options })) {
+        if (msg.type === "result") result = msg;
+      }
+    } catch (e) {
+      if (!result) throw e;
+    }
+    if (!result) throw new Error("complete: no result message");
+    if (result.subtype !== "success") throw new Error(`complete: ${result.subtype}`);
+    if (result.structured_output === undefined) throw new Error("complete: no structured output");
+    return { data: result.structured_output, costUsd: result.total_cost_usd };
   }
 
   async runTurn(s: Session, userText: string): Promise<TurnResult> {

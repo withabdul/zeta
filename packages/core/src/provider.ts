@@ -4,7 +4,43 @@ export interface Provider {
   generate(req: ModelRequest): Promise<ModelResponse>;
 }
 
-type Step = Partial<ModelResponse> | ((req: ModelRequest) => Partial<ModelResponse>);
+/** One model call without tools that returns JSON for a schema. For small background work (memory writer). */
+export interface CompleteRequest {
+  /** Undefined = the provider default. */
+  model?: string;
+  effort?: string;
+  system: string;
+  prompt: string;
+  /** JSON schema of the answer. */
+  schema: Record<string, unknown>;
+}
+
+export interface CompleteResult {
+  data: unknown;
+  costUsd: number;
+}
+
+export interface Completer {
+  complete(req: CompleteRequest): Promise<CompleteResult>;
+}
+
+/** Deterministic completer for tests. Records requests; answers from the script in order. */
+export class FakeCompleter implements Completer {
+  readonly requests: CompleteRequest[] = [];
+  private i = 0;
+
+  constructor(private readonly script: (unknown | Error)[]) {}
+
+  async complete(req: CompleteRequest): Promise<CompleteResult> {
+    this.requests.push(req);
+    if (this.i >= this.script.length) throw new Error("FakeCompleter: script exhausted");
+    const step = this.script[this.i++];
+    if (step instanceof Error) throw step;
+    return { data: step, costUsd: 0.001 };
+  }
+}
+
+type Step =Partial<ModelResponse> | ((req: ModelRequest) => Partial<ModelResponse>);
 
 /** Deterministic provider for tests. Returns scripted responses in order. */
 export class FakeProvider implements Provider {
