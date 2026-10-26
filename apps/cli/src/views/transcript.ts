@@ -1,6 +1,6 @@
-import { safeKeys } from "./editor";
-import { short } from "./format";
-import { paint, stripAnsi } from "./theme";
+import { safeKeys } from "../input/editor";
+import { short } from "../ui/format";
+import { paint, stripAnsi } from "../ui/theme";
 import { resultSummary, toolName, toolSummary, type ToolCall, type ToolLog } from "./tool-log";
 
 // Ctrl+O: every tool call of the session with its full output, full screen. Keys and mouse, no TUI library (RAM, 00).

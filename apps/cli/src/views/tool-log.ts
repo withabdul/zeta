@@ -1,6 +1,6 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { short } from "./format";
-import { paint } from "./theme";
+import { short } from "../ui/format";
+import { paint } from "../ui/theme";
 
 // Tool calls of the session, from the SDK messages. The REPL shows one line per call; Ctrl+O shows all of it.
 

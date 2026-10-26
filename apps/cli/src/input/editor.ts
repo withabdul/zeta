@@ -1,7 +1,7 @@
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline";
 import { applySuggestion, type Suggestions } from "./complete";
-import { paint, stripAnsi } from "./theme";
+import { paint, stripAnsi } from "../ui/theme";
 
 // Line editor with a live suggestion list under the input. Raw stdin, no TUI library (RAM, 00).
 

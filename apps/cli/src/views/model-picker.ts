@@ -1,9 +1,9 @@
 import { emitKeypressEvents } from "node:readline";
-import { safeKeys, type Key } from "./editor";
-import type { Catalog, CatalogModel, Price } from "./models-dev";
-import { closestEffort, effortKey, type Effort, type Provider, type ProviderModel, type ProviderState } from "./providers";
-import { saveKey } from "./secrets";
-import { paint, type Role } from "./theme";
+import { safeKeys, type Key } from "../input/editor";
+import type { Catalog, CatalogModel, Price } from "../providers/models-dev";
+import { closestEffort, effortKey, type Effort, type Provider, type ProviderModel, type ProviderState } from "../providers/providers";
+import { saveKey } from "../config/secrets";
+import { paint, type Role } from "../ui/theme";
 
 // Full-screen /model picker: provider | model | info. Raw stdin on the alternate screen, no TUI library (RAM, 00).
 

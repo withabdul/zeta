@@ -1,0 +1,89 @@
+import { checkTool } from "@zeta/claude-agent";
+import { attachMentions } from "../input/attach";
+import { liveInput, readLine } from "../input/editor";
+import { parseCommand, resultLine } from "../ui/format";
+import { renderMarkdown } from "../ui/markdown";
+import { paint } from "../ui/theme";
+import { welcomeLines } from "../ui/welcome";
+import { version } from "../../package.json";
+import type { App } from "./app";
+import { duringTurn, runCommand } from "./commands";
+import { dim } from "./screen";
+
+export function printWelcome(app: App) {
+  const { engine, models, session } = app;
+  if (process.stdout.isTTY) {
+    const lines = welcomeLines({
+      version,
+      provider: models.provider.id,
+      model: engine.model,
+      effort: engine.effort,
+      mode: session.mode,
+      cwd: session.cwd,
+      columns: process.stdout.columns || 80,
+    });
+    console.log(lines.join("\n"));
+  } else {
+    // Piped output: one plain line, no screen.
+    console.log(`zeta ${version} · ${engine.name} · model ${models.provider.id}/${engine.model ?? "default"} · mode ${session.mode} · ${session.cwd}`);
+  }
+}
+
+/** Reads lines until the owner exits. */
+export async function runRepl(app: App) {
+  const PROMPT = paint("❯ ", "accent");
+
+  while (true) {
+    let line: string | null;
+    const auto = app.inbox.next();
+    if (auto) {
+      line = auto.line;
+      console.log(`${PROMPT}${line} ${dim(`(${auto.from})`)}`);
+    } else {
+      line = await readLine(PROMPT, { suggest: app.hints, history: app.history, initial: app.draft, onCtrlO: app.screen.showTranscript });
+      app.draft = "";
+      if (line === null) break;
+      app.remember(line);
+    }
+
+    const cmd = parseCommand(line);
+    if (cmd.kind === "exit") break;
+    if (cmd.kind === "empty") continue;
+    if (cmd.kind === "prompt") await runTurn(app, PROMPT, cmd.text);
+    else await runCommand(app, cmd);
+  }
+}
+
+async function runTurn(app: App, prompt: string, text: string) {
+  const { engine, screen } = app;
+  const s = app.session;
+  const attached = await attachMentions(text, s.cwd, (path) =>
+    checkTool({ registry: app.registry, policy: app.policy, approve: screen.approve }, s, "Read", { file_path: path }),
+  );
+  attached.notes.forEach((n) => console.log(dim(n)));
+  app.turnText = false;
+  app.lastCall = undefined;
+  const live = (screen.live = liveInput(prompt, {
+    suggest: app.hints,
+    history: app.history,
+    onSubmit: (line) => duringTurn(app, line),
+    onEof: () => {
+      screen.live?.close();
+      process.exit(130);
+    },
+    onKey: (key) => {
+      if (!(key.ctrl && key.name === "o")) return false;
+      void screen.showTranscript();
+      return true;
+    },
+  }));
+  app.inbox.updateStatus();
+  const r = await engine.runTurn(s, attached.prompt);
+  // An open transcript keeps the keys until the owner closes it.
+  await screen.viewing;
+  app.draft = live.close();
+  screen.live = undefined;
+  app.totalUsd += r.costUsd;
+  if (r.text && !app.turnText) console.log(renderMarkdown(r.text));
+  console.log(paint(resultLine(r, app.totalUsd, s.guarded), r.status === "done" ? "muted" : "err"));
+}

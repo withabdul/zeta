@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attachMentions, ATTACH_LIMITS, mentions } from "../src/attach";
-import { activeToken, applySuggestion, suggest } from "../src/complete";
-import { initialState, reduce, workingLine, type EditorState, type Key } from "../src/editor";
-import { stripAnsi } from "../src/theme";
+import { attachMentions, ATTACH_LIMITS, mentions } from "../../src/input/attach";
+import { activeToken, applySuggestion, suggest } from "../../src/input/complete";
+import { initialState, reduce, workingLine, type EditorState, type Key } from "../../src/input/editor";
+import { stripAnsi } from "../../src/ui/theme";
 
 let dir: string;
 

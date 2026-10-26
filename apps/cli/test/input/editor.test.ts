@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { emitKeypressEvents } from "node:readline";
 import { PassThrough } from "node:stream";
-import { safeKeys } from "../src/editor";
+import { safeKeys } from "../../src/input/editor";
 
 describe("safeKeys", () => {
   test("an error in a listener does not stop the keys after it", () => {

@@ -1,8 +1,8 @@
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { MODES } from "./format";
-import { paint } from "./theme";
+import { MODES } from "../ui/format";
+import { paint } from "../ui/theme";
 
 export interface Suggestion {
   /** Text that replaces the token. */

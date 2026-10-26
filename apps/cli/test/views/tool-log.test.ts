@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { renderMarkdown } from "../src/markdown";
-import { setColor } from "../src/theme";
-import { callLine, doneLine, resultSummary, resultText, ToolLog, toolName, toolSummary } from "../src/tool-log";
+import { renderMarkdown } from "../../src/ui/markdown";
+import { setColor } from "../../src/ui/theme";
+import { callLine, doneLine, resultSummary, resultText, ToolLog, toolName, toolSummary } from "../../src/views/tool-log";
 import {
   bodyRows,
   clean,
@@ -10,7 +10,7 @@ import {
   reduceTranscript,
   transcriptLines,
   type TranscriptState,
-} from "../src/transcript";
+} from "../../src/views/transcript";
 
 const strip = (t: string) => t.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 

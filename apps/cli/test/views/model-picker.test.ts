@@ -2,11 +2,11 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, saveConfig } from "../src/config";
-import { formOpen, initialPicker, pickerLines, reducePicker, tokens, usd, wrap, type PickerEvent, type PickerState } from "../src/model-picker";
-import { CATALOG_TTL_MS, loadCatalog, trimCatalog, type Catalog } from "../src/models-dev";
-import { anthropicProvider, closestEffort, signedIn, type ProviderModel } from "../src/providers";
-import { loadKeys, saveKey } from "../src/secrets";
+import { loadConfig, saveConfig } from "../../src/config/config";
+import { formOpen, initialPicker, pickerLines, reducePicker, tokens, usd, wrap, type PickerEvent, type PickerState } from "../../src/views/model-picker";
+import { CATALOG_TTL_MS, loadCatalog, trimCatalog, type Catalog } from "../../src/providers/models-dev";
+import { anthropicProvider, closestEffort, signedIn, type ProviderModel } from "../../src/providers/providers";
+import { loadKeys, saveKey } from "../../src/config/secrets";
 
 const dir = mkdtempSync(join(tmpdir(), "zeta-picker-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -229,7 +229,7 @@ describe("keys, config, provider", () => {
 
 describe("theme and welcome", () => {
   test("no color: plain text; color: 24-bit codes", async () => {
-    const { paint, setColor, colorOn } = await import("../src/theme");
+    const { paint, setColor, colorOn } = await import("../../src/ui/theme");
     const was = colorOn();
     setColor(false);
     expect(paint("x", "accent")).toBe("x");
@@ -240,7 +240,7 @@ describe("theme and welcome", () => {
   });
 
   test("welcome shows the setup in a box and cuts a long cwd in the middle", async () => {
-    const { welcomeLines, middle } = await import("../src/welcome");
+    const { welcomeLines, middle } = await import("../../src/ui/welcome");
     expect(middle("abcdefghij", 5)).toBe("ab…ij");
     const lines = welcomeLines({ version: "1.2.3", provider: "anthropic", model: "sonnet", mode: "chat", cwd: "C:\\" + "x".repeat(200), columns: 60 }).map(strip);
     const text = lines.join("\n");

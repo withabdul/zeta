@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { approvalText, parseCommand, resultLine, short } from "../src/format";
+import { approvalText, parseCommand, resultLine, short } from "../../src/ui/format";
 
 describe("parseCommand", () => {
   test("plain text is a prompt", () => {
