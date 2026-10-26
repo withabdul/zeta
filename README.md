@@ -23,13 +23,13 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 | :--- | :--- | :--- |
 | `packages/core` | Engine interface, Zeta loop, provider interface, tool registry, policy engine, output windowing | 02, 03, 05 |
 | `packages/claude-agent` | `AgentSdkEngine`: Claude Agent SDK loop with Zeta policy and tools | 02 |
-| `packages/memory` | Placeholder | 04 |
+| `packages/memory` | SQLite store (`~/.zeta/memory.db`): facts with one current value per subject, episodes with FTS5, namespaces. Tools `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Profile block in the per-turn context | 04 |
 | `packages/gateway` | Placeholder | 06 |
 | `packages/scheduler` | Placeholder | 06 |
-| `packages/tools` | Placeholder | 02 |
+| `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories | 02 |
 | `packages/runner` | Placeholder (shell runner, no sandbox in v1) | 05 |
 | `packages/evals` | Placeholder | 08 |
-| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check), approvals in the terminal, cost per turn | 02, 05, 06 |
+| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check), approvals in the terminal, cost per turn, `/memory` to read and change memory | 02, 04, 05, 06 |
 | `apps/daemon` | Placeholder | 01 |
 
 ## Commands

@@ -149,7 +149,7 @@ Modes: `chat`, `assistant`, `coding-discovery`, `coding-edit`, `background`. The
 | `edit_file`, `write_file` | write-local | coding-edit, assistant |
 | `run_shell` | write-local or destructive (classified per command) | coding-*, assistant |
 | `web_fetch`, `web_search` | read (output starts guarded mode, see 05) | all |
-| `memory_search`, `memory_write`, `memory_invalidate` | read / write-local | all |
+| `memory_search` / `memory_write` / `memory_replace`, `memory_invalidate` | read / write-local / destructive (owner approves) | all |
 | `send_message` | external | assistant, background |
 | `schedule_task` | write-local | assistant |
 | `spawn_subagent` | read (child has its own policy) | all except chat |

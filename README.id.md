@@ -23,13 +23,13 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 | :--- | :--- | :--- |
 | `packages/core` | Antarmuka *engine*, *loop* Zeta, antarmuka penyedia model, registri *tool*, *policy engine*, dan pemotongan keluaran | 02, 03, 05 |
 | `packages/claude-agent` | `AgentSdkEngine`: *loop* Claude Agent SDK dengan kebijakan dan *tool* Zeta | 02 |
-| `packages/memory` | Belum diisi | 04 |
+| `packages/memory` | Penyimpanan SQLite (`~/.zeta/memory.db`): fakta dengan satu nilai berlaku per subjek, episode dengan FTS5, namespace. Tool `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Blok profil di konteks setiap giliran | 04 |
 | `packages/gateway` | Belum diisi | 06 |
 | `packages/scheduler` | Belum diisi | 06 |
-| `packages/tools` | Belum diisi | 02 |
+| `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git | 02 |
 | `packages/runner` | Belum diisi (*shell runner*, tanpa *sandbox* pada versi 1) | 05 |
 | `packages/evals` | Belum diisi | 08 |
-| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan), persetujuan di terminal, serta biaya per giliran | 02, 05, 06 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan), persetujuan di terminal, biaya per giliran, serta `/memory` untuk membaca dan mengubah memori | 02, 04, 05, 06 |
 | `apps/daemon` | Belum diisi | 01 |
 
 ## Perintah
