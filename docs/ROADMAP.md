@@ -14,7 +14,13 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
 
 ## Next
 
-Items are in work order. Items that need paid API usage are marked **($)**.
+Items that need paid API usage are marked **($)**.
+
+Priority now (owner decision 2026-10-27). These go before the other open steps; the items below keep their full lists:
+
+1. **Files and images** (item 2): the owner sends a file or an image in Telegram, and Zeta reads it. Images use the `vision` role (item 1).
+2. **Multiline input in the REPL** (item 3): the owner writes a message with more than one line in the CLI.
+3. Then the other open steps, in the order of the items below.
 
 ### 1. Memory — `packages/memory` (04)
 
@@ -37,7 +43,7 @@ Next steps:
 - Deep read tier (needs subagents, 07).
 - Episode merge into monthly summaries (needs a model call).
 - Preference binding in tool defaults (needs tools with preference arguments, from the gateway).
-- Use of the vision role (needs image input).
+- Use of the vision role (needs image input; with priority 1).
 
 ### 2. Gateway and Telegram — `packages/gateway`, `packages/scheduler`, `apps/daemon` (06, D10)
 
@@ -65,19 +71,23 @@ Step 2 (done):
 - Telegram UX (2026-10-27): "typing" while a turn runs (sent again every 4 s). Model replies and notices go as rich messages (`sendRichMessage`, Markdown parsed by Telegram, max 32768 characters); a rejected rich message goes again as plain text. An image `![](url)` becomes a link, so injected text cannot make Telegram get a URL with private data (05). Approvals and command replies stay plain text.
 - Telegram groups (owner decision 2026-10-27): only groups in `telegram.groups`. Zeta answers a mention, a reply to the bot, or a command for it. Session per topic and per sender. The owner has full rights in a listed group.
 
-Not now (owner decision 2026-10-27): `/restart` from Telegram. It needs a supervisor process or a service manager.
+Step 3 (done, owner decision 2026-10-27):
+- `zeta service install | uninstall | status | logs` (Linux): a systemd system service at `/etc/systemd/system/zeta.service`, `User=` the owner, absolute paths of bun and the CLI entry, `Restart=always`, starts at boot after the network. Install refuses root and a daemon that cannot start.
+- Windows (owner decision 2026-10-27, laptop, start at login is enough): `zeta service` writes the per-user Run key (no admin) with `conhost --headless … zeta daemon --supervise`, and starts it now. `zeta daemon --supervise` (any system) starts the daemon again after an exit (1 s after code 0, 10 s after a crash), writes `~/.zeta/logs/daemon.log` (moved to `.1` above 5 MB) and `~/.zeta/daemon.pid`. `status` and `uninstall` find the supervisor by the PID file; `taskkill /T /F` stops it with the daemon.
+- `/restart` (owner only, only under a supervisor: systemd, found by `INVOCATION_ID`, or `--supervise`, found by `ZETA_SUPERVISED`): the reply goes first, then the daemon stops and systemd starts it again. A note in `~/.zeta/restart.json` makes the new daemon say "Zeta is back" in the chat or topic of the command (only for a note younger than 10 minutes).
 
 Next steps:
 - More heartbeat sources and triggers (webhook, file change, calendar, email).
 - Background tasks and `/tasks` (needs subagents, 07).
 - Idle session compaction. History of the Zeta engine in SQLite (the Agent SDK keeps its own history now).
-- Files and images.
+- Files and images (priority 1).
 - Stream the reply while the model writes it (`sendRichMessageDraft`, private chats only). Needs partial text from the engine.
 - CLI as a client of the daemon.
 - `packages/runner`: shell runner with a clean environment, timeout and output limit. Needed for item 4, where Zeta runs shell commands itself.
 
 ### 3. CLI and tools polish — `apps/cli`, `packages/tools`
 
+- Multiline input in the REPL (priority 2).
 - More tools in `packages/tools`.
 - Fixes found in daily use.
 

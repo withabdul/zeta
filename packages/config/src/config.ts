@@ -75,6 +75,10 @@ export const MEMORY_PATH = join(homedir(), ".zeta", "memory.db");
 export const GATEWAY_PATH = join(homedir(), ".zeta", "gateway.db");
 /** Scheduled jobs and notices of the daemon (06). */
 export const SCHEDULER_PATH = join(homedir(), ".zeta", "scheduler.db");
+/** Process ID of `zeta daemon --supervise` while it runs. */
+export const SUPERVISOR_PID_PATH = join(homedir(), ".zeta", "daemon.pid");
+/** Output of the daemon under `zeta daemon --supervise`. */
+export const DAEMON_LOG_PATH = join(homedir(), ".zeta", "logs", "daemon.log");
 
 export function loadConfig(path = CONFIG_PATH): CliConfig {
   try {

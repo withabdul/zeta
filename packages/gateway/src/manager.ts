@@ -33,6 +33,8 @@ export interface Command {
   help: string;
   /** args: the text after the name. Returns the reply. */
   run(e: InboundEvent, args: string): string | Promise<string>;
+  /** After the reply went (example: /restart stops the daemon only after its reply). */
+  afterReply?(e: InboundEvent): void;
 }
 
 interface Live {
@@ -124,7 +126,10 @@ export class SessionManager {
     // More commands are for the owner only. Other senders see only the base commands.
     const extra = e.sender.trust === "owner" ? (this.o.commands ?? []) : [];
     const cmd = extra.find((c) => c.name === name);
-    if (cmd) return this.reply(e, await cmd.run(e, text.slice(text.split(/\s+/)[0]!.length).trim()));
+    if (cmd) {
+      await this.reply(e, await cmd.run(e, text.slice(text.split(/\s+/)[0]!.length).trim()));
+      return cmd.afterReply?.(e);
+    }
     // Telegram sends /start when a chat opens.
     return this.reply(e, ["Commands:", ...BASE_HELP, ...extra.map((c) => `${c.name}: ${c.help}`)].join("\n"));
   }
