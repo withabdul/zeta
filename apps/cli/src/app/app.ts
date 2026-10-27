@@ -1,9 +1,23 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
-import { OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, ZetaEngine, type Mode } from "@zeta/core";
+import { compactReply, OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, ZetaEngine, type Compactor, type Mode } from "@zeta/core";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
 import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
 import { engineTools, globTool, settingsTools } from "@zeta/tools";
-import { loadConfig, loadKeys, MEMORY_PATH, ownerTimeZone, saveConfig, watchConfig, type CliConfig, type ConfigWatch } from "@zeta/config";
+import {
+  compactRole,
+  contextWindow,
+  loadCatalog,
+  loadConfig,
+  loadKeys,
+  MEMORY_PATH,
+  ownerTimeZone,
+  saveConfig,
+  sessionLimits,
+  watchConfig,
+  type Catalog,
+  type CliConfig,
+  type ConfigWatch,
+} from "@zeta/config";
 import { suggest } from "../input/complete";
 import { alibabaProvider, anthropicProvider } from "../providers/providers";
 import { renderMarkdown } from "../ui/markdown";
@@ -45,11 +59,19 @@ export class App {
   private memoryRuns: Promise<void> = Promise.resolve();
   private readonly cwd: string;
   private watcher?: ConfigWatch;
+  /** Context windows from models.dev; empty until the load is done. */
+  private catalog: Catalog = {};
+  /** The settings of config.json that apply while the CLI runs: compaction limits and window values. */
+  private sessionConfig: Pick<CliConfig, "session" | "contextWindows">;
+  /** The last smol/default pair that got the "smol window is smaller" note. */
+  private compactWarned?: string;
 
   constructor(opts: AppOptions) {
     const config = loadConfig();
     const keys = loadKeys();
     this.cwd = opts.cwd;
+    this.sessionConfig = { session: config.session, contextWindows: config.contextWindows };
+    void loadCatalog().then((c) => (this.catalog = c));
     this.memoryAuto = config.memoryAuto ?? false;
     this.memory.decay();
     this.inbox = new Inbox(this.screen, config.steer ?? true);
@@ -112,6 +134,10 @@ export class App {
       steer: this.inbox.takeSteer,
       dynamic,
       onEvent: (e) => show(this.tools.record(e)),
+      contextWindow: (m) => this.window(ALIBABA_ID, m),
+      sessionLimits: () => sessionLimits(this.sessionConfig),
+      compactor: () => this.compactor(),
+      onCompact: (_s, e) => this.screen.show("report" in e ? info("session", `${e.why}: ${compactReply(e.report)}`) : err(`compaction (${e.why}) failed: ${e.error}`)),
     });
     this.session = this.newSession(opts.mode);
     const providers = [
@@ -125,6 +151,25 @@ export class App {
   }
 
   engineOf = (providerId: string): CliEngine => (providerId === ALIBABA_ID ? this.zeta : this.sdk);
+
+  /** The context window of a model; undefined model = the provider default. */
+  window(provider: string, model: string | undefined): number {
+    const id = model ?? (provider === ALIBABA_ID ? ALIBABA_DEFAULT_MODEL : "default");
+    return contextWindow({ overrides: this.sessionConfig.contextWindows, catalog: this.catalog, provider, model: id });
+  }
+
+  /** The smol model, or the default model when the smol model's window is smaller (one note per pair). */
+  private compactor(): Compactor {
+    const main = this.models.role("default");
+    const smol = this.models.role("smol");
+    const { role, fallback } = compactRole(main, smol, (p, m) => this.window(p, m));
+    const pair = `${smol.provider}/${smol.model ?? "default"} < ${main.provider}/${main.model ?? "default"}`;
+    if (fallback && this.compactWarned !== pair) {
+      this.compactWarned = pair;
+      this.screen.show(info("session", `the smol model has a smaller context window (${pair}): the default model compacts`));
+    }
+    return { completer: this.engineOf(role.provider), model: role.model, effort: role.effort };
+  }
 
   /** The engine of the default model. */
   get engine(): CliEngine {
@@ -180,7 +225,8 @@ export class App {
   }
 
   /**
-   * The settings the CLI takes from the file: time zone and memory writer. Model, effort and steer
+   * The settings the CLI takes from the file: time zone, memory writer, compaction limits and context
+   * windows. Model, effort and steer
    * do not come from the file: /model and /steer own them in this CLI, and another CLI must not change them.
    * Returns the lines to show.
    */
@@ -201,6 +247,12 @@ export class App {
     if (auto !== this.memoryAuto) {
       this.memoryAuto = auto;
       lines.push(info("config", `memory writer ${auto ? "on" : "off"}`));
+    }
+    const before = sessionLimits(this.sessionConfig);
+    this.sessionConfig = { session: next.session, contextWindows: next.contextWindows };
+    const after = sessionLimits(this.sessionConfig);
+    if (before.compactPercent !== after.compactPercent || before.idleHours !== after.idleHours) {
+      lines.push(info("config", `compaction at ${after.compactPercent}% of the context window · idle ${after.idleHours ? `${after.idleHours} h` : "off"}`));
     }
     return lines;
   }

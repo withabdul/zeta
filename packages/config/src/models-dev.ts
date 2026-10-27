@@ -2,11 +2,48 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-// Context and pricing data from models.dev. The full file is about 6 MB; the cache keeps only what the picker shows.
+// Context and pricing data from models.dev. The full file is about 6 MB; the cache keeps only what the picker
+// and the context window lookup use.
 
 export const CATALOG_URL = "https://models.dev/api.json";
 export const CATALOG_PATH = join(homedir(), ".zeta", "cache", "models-dev.json");
 export const CATALOG_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The context window of a model that is not in the config or the catalog. */
+export const DEFAULT_CONTEXT_WINDOW = 128_000;
+
+/** Zeta provider ids whose models.dev entry has another id. Other providers use their own id. */
+const CATALOG_IDS: Record<string, string> = { alibaba: "alibaba-token-plan" };
+
+/** The models.dev provider id of a Zeta provider. */
+export const catalogId = (provider: string) => CATALOG_IDS[provider] ?? provider;
+
+/**
+ * The context window of a model in tokens: the owner's value in config.contextWindows ("provider/model"),
+ * else the catalog value, else DEFAULT_CONTEXT_WINDOW.
+ */
+export function contextWindow(o: { overrides?: Record<string, number>; catalog: Catalog; provider: string; model: string }): number {
+  const own = o.overrides?.[`${o.provider}/${o.model}`];
+  if (typeof own === "number" && own > 0) return own;
+  return o.catalog[catalogId(o.provider)]?.models[o.model]?.context ?? DEFAULT_CONTEXT_WINDOW;
+}
+
+export interface RoleChoice<E> {
+  provider: string;
+  /** Undefined = the provider default. */
+  model?: string;
+  effort?: E;
+}
+
+/**
+ * The model that compacts history (03): the smol model, but the default model when the smol model's
+ * context window is smaller (the old history must fit). window gets the provider and the model,
+ * undefined for the provider default.
+ */
+export function compactRole<E>(main: RoleChoice<E>, smol: RoleChoice<E>, window: (provider: string, model: string | undefined) => number): { role: RoleChoice<E>; fallback: boolean } {
+  if (window(smol.provider, smol.model) < window(main.provider, main.model)) return { role: main, fallback: true };
+  return { role: smol, fallback: false };
+}
 
 /** USD per 1M tokens. */
 export interface Price {

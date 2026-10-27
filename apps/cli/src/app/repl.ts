@@ -1,6 +1,6 @@
 import { checkTool } from "@zeta/claude-agent";
 import { mediaDayDir } from "@zeta/config";
-import { MEDIA_HINT, prepareInput } from "@zeta/core";
+import { contextLine, MEDIA_HINT, prepareInput, ZetaEngine } from "@zeta/core";
 import { extractFrames } from "@zeta/runner";
 import { attachMentions } from "../input/attach";
 import { liveInput, readLine } from "../input/editor";
@@ -100,7 +100,9 @@ async function runTurn(app: App, prompt: string, text: string) {
   screen.live = undefined;
   app.totalUsd += r.costUsd;
   if (r.text && !app.turnText) console.log(renderMarkdown(r.text));
-  console.log(paint(resultLine(r, app.totalUsd, s.guarded), r.status === "done" ? "muted" : "err"));
-  if (input.media?.length && r.status !== "stopped") console.log(dim(MEDIA_HINT));
+  const window = engine instanceof ZetaEngine ? engine.contextWindow : undefined;
+  const context = window ? contextLine(s, window) : undefined;
+  console.log(paint(resultLine(r, app.totalUsd, s.guarded, context), r.status === "done" ? "muted" : "err"));
+  if (input.media?.length && engine.keepsMedia && r.status !== "stopped") console.log(dim(MEDIA_HINT));
   if (r.status === "done") app.writeMemory(text, r.text);
 }

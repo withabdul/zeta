@@ -1,6 +1,6 @@
 import { emitKeypressEvents } from "node:readline";
 import { safeKeys, type Key } from "../input/editor";
-import type { Catalog, CatalogModel, Price } from "../providers/models-dev";
+import { catalogId, type Catalog, type CatalogModel, type Price } from "@zeta/config";
 import {
   closestEffort,
   effortKey,
@@ -414,7 +414,7 @@ function infoCells(s: PickerState, width: number): Cell[] {
   const cells: Cell[] = [{ t: m.label, s: "title" }, muted(m.id)];
   if (m.effort?.length) cells.push({ t: "" }, { t: "Effort", s: "section", tail: { t: "  ←/→", s: "muted" } }, effortCell(effortOf(s, m), m.effort));
   if (m.description) cells.push({ t: "" }, ...wrap(m.description, width).map((t) => ({ t })));
-  const data: CatalogModel | undefined = s.catalog?.[r.id]?.models[m.id];
+  const data: CatalogModel | undefined = s.catalog?.[catalogId(r.id)]?.models[m.id];
   if (!s.catalog) cells.push({ t: "" }, { t: "loading models.dev data…", s: "accent" });
   else if (!data) cells.push({ t: "" }, ...wrap(`No models.dev data for ${m.id}.`, width).map(muted));
   else {
@@ -455,7 +455,7 @@ function roleCell(s: PickerState): Cell {
 /** One-line summary for a narrow screen. */
 function summary(s: PickerState): Cell {
   const m = modelsOf(load(s))[s.m];
-  const data = m && s.catalog?.[row(s).id]?.models[m.id];
+  const data = m && s.catalog?.[catalogId(row(s).id)]?.models[m.id];
   if (s.focus === "provider" || formOpen(s) || !m) return muted(`${row(s).name} · key env ${row(s).keyEnv}`);
   const effort = m.effort?.length ? `effort ${effortOf(s, m) ?? "default"}` : undefined;
   if (!data) return muted([m.id, effort].filter(Boolean).join(" · "));

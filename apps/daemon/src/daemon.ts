@@ -1,19 +1,26 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
 import {
   cleanMedia,
+  compactRole,
   CONFIG_PATH,
+  contextWindow,
   GATEWAY_PATH,
+  loadCatalog,
   MEDIA_DIR,
   mediaDayDir,
   MEMORY_PATH,
   ownerTimeZone,
   SCHEDULER_PATH,
   savedRole,
+  sessionLimits,
   watchConfig,
+  type Catalog,
   type CliConfig,
   type ConfigWatch,
 } from "@zeta/config";
 import {
+  compactReply,
+  contextLine,
   OutputStore,
   PolicyEngine,
   prepareInput,
@@ -23,6 +30,7 @@ import {
   ZetaEngine,
   type ApprovalRequest,
   type Completer,
+  type Compactor,
   type Engine,
   type Mode,
   type ToolSpec,
@@ -91,7 +99,12 @@ export interface DaemonOptions {
   restartNotePath?: string;
   /** Photos, videos and frames. Undefined = ~/.zeta/media. */
   mediaDir?: string;
+  /** Context windows from models.dev. Undefined = loaded at start (cached 7 days). */
+  catalog?: Catalog;
 }
+
+/** The provider default model, for the context window lookup. Undefined = not known: the lookup uses its default. */
+const DEFAULT_MODELS: Record<string, string> = { [ALIBABA_ID]: ALIBABA_DEFAULT_MODEL };
 
 /** A "back" message goes only for a recent /restart, not for an old note. */
 const RESTART_NOTE_MAX_MS = 10 * 60_000;
@@ -112,9 +125,13 @@ export class Daemon {
   /** The settings in use. telegram stays as it was at start until a restart. */
   private config: CliConfig;
   private watcher?: ConfigWatch;
+  private catalog: Catalog;
+  /** The last smol/default pair that got the "smol window is smaller" warning. */
+  private compactWarned?: string;
 
   constructor(private readonly o: DaemonOptions) {
     this.config = o.config;
+    this.catalog = o.catalog ?? {};
     const tg = o.config.telegram;
     const token = o.keys.telegram;
     if (!tg?.owner) throw new Error('no Telegram owner: set "telegram": { "owner": <your user ID> } in ~/.zeta/config.json');
@@ -166,6 +183,10 @@ export class Daemon {
         approve,
         registry: registry(tools(outputs)),
         ...(withMemory ? { dynamic } : {}),
+        contextWindow: (m) => this.window(ALIBABA_ID, m),
+        sessionLimits: () => sessionLimits(this.config),
+        compactor: () => this.compactor(),
+        onCompact: (s, e) => o.log(`${s.origin ?? s.id} compaction (${e.why}): ${"report" in e ? compactReply(e.report) : `failed: ${e.error}`}`),
       });
     };
     const alibaba: EnginePair = {
@@ -195,6 +216,21 @@ export class Daemon {
         if (s.trust === "owner") this.writeMemory(s, ownerText, r.text);
       },
       commands: ownerCommands(this.jobs, this.memory, o.restart ? (e) => this.restart(e) : undefined),
+      compact: async (s) => {
+        const engine = this.engineFor(s);
+        if (!(engine instanceof ZetaEngine)) return "The Claude Agent SDK compacts this session by itself.";
+        return compactReply(await engine.compact(s));
+      },
+      idleDue: (s) => {
+        const engine = this.engineFor(s);
+        return engine instanceof ZetaEngine && engine.idle(s);
+      },
+      status: (s) => {
+        const engine = this.engineFor(s);
+        const line = engine instanceof ZetaEngine && engine.contextWindow ? contextLine(s, engine.contextWindow) : undefined;
+        return line ? [`Context: ${line}`] : [];
+      },
+      keepsMedia: (s) => this.engineFor(s).keepsMedia ?? false,
       log: o.log,
     });
 
@@ -219,6 +255,24 @@ export class Daemon {
     });
   }
 
+  /** The context window of a model; undefined model = the provider default. */
+  private window(provider: string, model: string | undefined): number {
+    return contextWindow({ overrides: this.config.contextWindows, catalog: this.catalog, provider, model: model ?? DEFAULT_MODELS[provider] ?? "default" });
+  }
+
+  /** The smol model, or the default model when the smol model's window is smaller (one log line per pair). */
+  private compactor(): Compactor {
+    const main = savedRole(this.config, "default");
+    const smol = savedRole(this.config, "smol");
+    const { role, fallback } = compactRole(main, smol, (p, m) => this.window(p, m));
+    const pair = `${smol.provider}/${smol.model ?? "default"} < ${main.provider}/${main.model ?? "default"}`;
+    if (fallback && this.compactWarned !== pair) {
+      this.compactWarned = pair;
+      this.o.log(`compaction: the context window of the smol model is smaller (${pair}); the default model compacts`);
+    }
+    return { completer: this.pairOf(role.provider).owner, model: role.model, effort: role.effort };
+  }
+
   /** The engines of a provider. An unknown provider uses Anthropic. */
   private pairOf(provider: string): EnginePair {
     return this.engines[provider] ?? this.engines.anthropic!;
@@ -237,7 +291,10 @@ export class Daemon {
   async start() {
     const old = cleanMedia(this.o.mediaDir ?? MEDIA_DIR);
     if (old.length) this.o.log(`media: removed ${old.length} old day folders`);
+    // A slow fetch does not stop the start: until it is done, windows use the default size.
+    if (!this.o.catalog) void loadCatalog().then((c) => (this.catalog = c));
     await this.telegram.start(this.manager.handle);
+    this.manager.startIdleChecks();
     const tg = this.config.telegram!;
     this.o.log(`telegram: polling · owner ${tg.owner} · ${tg.allow?.length ?? 0} allowed senders · ${tg.groups?.length ?? 0} groups`);
     this.scheduler.start();

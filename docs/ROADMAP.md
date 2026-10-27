@@ -1,6 +1,6 @@
 # Zeta Roadmap
 
-Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
+Status date: 2026-10-28. Design: [architectures/](architectures/README.md).
 
 ## Done
 
@@ -26,6 +26,13 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
   - CLI: provider choice in `zeta setup provider` and `/model`; a provider change starts a new session. Daemon: owner, guest, scheduled turns, memory writer and heartbeat router use the engine of the saved provider.
   - Owner decision: Alibaba is used for all work, also scheduled and background calls, although Token Plan allows only interactive use.
   - Effort levels (2026-10-28): `reasoning_effort` per model, only the documented levels (Qwen3.8, DeepSeek V4, GLM-5). `ZetaEngine` sends no level that the model does not take.
+- Session history of the Zeta engine (owner decision 2026-10-28; README "Session history", 03 "Implementation status"):
+  - History stays in memory only: no resume after a daemon restart (owner decision).
+  - Token use of the last request (input and cached) in `Session.context`; `/status` and the CLI turn line show it. Implicit cache only: no `cache_control` markers.
+  - Context window per model: `contextWindows` in config.json, else models.dev (`@zeta/config`, moved from the CLI), else 128K.
+  - Old media become text after 3 turns. Above half the limit: stubs for old long tool outputs (with a `read_output` handle) and no old reasoning.
+  - Compaction into a summary (smol model; the default model when the smol window is smaller) at `session.compactPercent` (70) of the window, after `session.idleHours` (6) without a message, and with `/compact`. The daemon checks idle sessions every 10 minutes. `settings_set` changes both limits.
+  - The `/new` hint after images shows only for the Agent SDK engine (`Engine.keepsMedia`).
 
 ## Next
 
@@ -93,14 +100,14 @@ Step 3 (done, owner decision 2026-10-27):
 Next steps:
 - More heartbeat sources and triggers (webhook, file change, calendar, email).
 - Background tasks and `/tasks` (needs subagents, 07).
-- Idle session compaction. History of the Zeta engine in SQLite (the Agent SDK keeps its own history now).
+- ~~Idle session compaction~~: done (see Done). Zeta-engine history in SQLite: not planned (owner decision 2026-10-28: no resume after a restart).
 - Documents in Telegram and the CLI: PDF, text and code files (photos and videos are done).
 - Voice messages and the audio of videos (needs speech-to-text).
 - Video for engines whose model reads video (`accepts.video`): send the file, no frames.
 - Files larger than 20 MB: a local Bot API server (up to 2 GB). The owner runs `telegram-bot-api` with an `api_id` / `api_hash`; Zeta gets a config value for its URL.
 - Stream the reply while the model writes it (`sendRichMessageDraft`, private chats only). Needs partial text from the engine.
 - CLI as a client of the daemon.
-- History of the Zeta engine in SQLite, so an Alibaba chat continues after a daemon restart (the Agent SDK keeps its own history). Owner wants to discuss session management next (2026-10-27).
+- Session management: done for the Zeta engine (see Done). Open: explicit cache markers (`cache_control`) for Alibaba models that support them, after the owner measures the cached percent; per-model `context_strategy: reset` (03).
 
 ### 3. CLI and tools polish — `apps/cli`, `packages/tools`
 
