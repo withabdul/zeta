@@ -23,15 +23,28 @@ Rules for `AgentSdkEngine`:
 
 ## Model roles (D9)
 
-Each kind of work has a model role. The owner sets the model of each role in the `/model` picker (`r` moves to the next role). Saved in `~/.zeta/config.json`: `provider` / `model` for `default`, `roles.smol` and `roles.vision` for the others. An unset role uses the default model. Effort is saved per model, so a role uses the effort of its model.
+Each kind of work has a model role. The owner sets the model of each role in the `/model` picker (`r` moves to the next role). Saved in `~/.zeta/config.json`: `provider` / `model` for `default`, `roles.smol` for the other. An unset role uses the default model. Effort is saved per model, so a role uses the effort of its model.
 
 | Role | Used for |
 | :--- | :--- |
-| `default` | The main agent turn |
+| `default` | The main agent turn, also with images |
 | `smol` | Small background work: memory writer now; router and compactor later |
-| `vision` | Image input (no user yet) |
+
+There is no `vision` role (owner decision 2026-10-27): most models read images now, so the default model gets them. An old `roles.vision` in config.json has no effect.
 
 D9 stays open for the eval: which model is best per role. Until then the owner picks.
+
+## Media input
+
+A turn takes a `UserInput`: the owner's text and optional `Media` (`kind` image or video, `path`, `mime`). The types are provider-neutral; each engine converts them to its provider's format. Each engine states what its model reads in `Engine.accepts` (`{ image, video }`).
+
+`prepareInput(input, accepts, { ask, frames })` (core) runs before the turn, in queue order:
+
+- An image the model reads (PNG, JPEG, GIF, WebP) stays. Other image formats, or a model with no images: a note in the text.
+- A video goes as it is to a model that reads video. Else Zeta asks the sender one question for all videos of the message: "Extract up to 8 frames with ffmpeg?" Only after yes, `extractFrames` (`@zeta/runner`) takes up to 8 frames (one per second, evenly spread, max width 1280) and the model gets them as images with a note of their times. No, no answer, or an ffmpeg error: a note. The audio is never read.
+- The notes go into the text, so the model knows what it did not get. The memory writer gets the owner's own text, without the notes.
+
+`AgentSdkEngine.accepts` = images, no video. Text only: the prompt stays a string. With images: one streaming-input message with base64 image blocks (the SDK takes images only in streaming input). The SDK keeps the images in its session history, so they go to the model again with each next message until `/new`; the reply after a turn with images says so. `ZetaEngine.accepts` comes from `LoopDeps.accepts` (none until a provider adapter sends media, item 4 of the roadmap).
 
 ## Agent loop
 

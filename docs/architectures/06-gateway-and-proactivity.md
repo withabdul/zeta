@@ -7,12 +7,13 @@ Each channel has an adapter. The adapter converts channel messages to one type a
 ```ts
 interface InboundEvent {
   id: string;
-  kind: "message" | "command" | "heartbeat" | "cron" | "trigger" | "approval";
+  kind: "message" | "command" | "heartbeat" | "cron" | "trigger" | "approval" | "answer";
   channel: string;             // "cli" | "telegram" | ...
   sender: { id: string; trust: "owner" | "allowed-sender" | "untrusted" };
   conversationId: string;      // channel chat / thread
   text?: string;
-  attachments?: Attachment[];
+  attachments?: Media[];       // images and videos, saved to disk by the adapter (02, Media input)
+  answer?: { id: string; ok: boolean };  // kind "answer": the sender's answer to a yes/no question
   at: string;
 }
 
@@ -26,6 +27,20 @@ interface ChannelAdapter {
 The adapter formats output to the channel limits (split long messages, convert markdown). The agent does not need to know the channel format.
 
 First adapters: CLI and Telegram (owner decision D10).
+
+### Photos and videos (Telegram)
+
+- The adapter takes `photo` (the largest size), `video` and `video_note`. The caption is the text; in a group, the caption follows the same rules as text (mention, reply, command). A caption that starts with `/` is not a command when the message has a file.
+- The sender check comes before the download: files of unknown senders are never downloaded (05).
+- Download: `getFile`, then the file URL. The URL has the bot token, so it never goes in a log line or an error. Max 20 MB (Bot API limit): a larger file gets a notice and no turn. A local Bot API server (up to 2 GB) is on the roadmap.
+- Files go to `~/.zeta/media/<YYYY-MM-DD>/<chat>-<message>.<ext>`. The daemon removes day folders older than 7 days at start. The engine session keeps its own copy of the images until `/new`.
+- An album (same `media_group_id`) becomes one event when no message of it came for 1.5 s.
+- Events of one chat go out in message order: a text sent after a photo waits for the photo's download.
+- The session manager calls `prepare` (02, Media input) before the turn, without "typing" while a question waits. `/stop` while a question waits stops the turn.
+
+### Questions to the sender
+
+`Questions` (gateway) asks a yes/no question with buttons (`q:yes:<id>:<sender>`). It is not an approval (05): only the asked sender can answer, also an allowed sender. A press of another user gets "This question is not for you." and does not remove the buttons. No answer in 5 minutes = no. The CLI asks with a `[y/N]` prompt.
 
 ## Sessions
 
