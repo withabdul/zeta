@@ -65,7 +65,9 @@ Step 2 (done):
 - Telegram UX (2026-10-27): "typing" while a turn runs (sent again every 4 s). Model replies and notices go as rich messages (`sendRichMessage`, Markdown parsed by Telegram, max 32768 characters); a rejected rich message goes again as plain text. An image `![](url)` becomes a link, so injected text cannot make Telegram get a URL with private data (05). Approvals and command replies stay plain text.
 - Telegram groups (owner decision 2026-10-27): only groups in `telegram.groups`. Zeta answers a mention, a reply to the bot, or a command for it. Session per topic and per sender. The owner has full rights in a listed group.
 
-Not now (owner decision 2026-10-27): `/restart` from Telegram. It needs a supervisor process or a service manager.
+Step 3 (done, owner decision 2026-10-27):
+- `zeta service install | uninstall | status | logs` (Linux): a systemd system service at `/etc/systemd/system/zeta.service`, `User=` the owner, absolute paths of bun and the CLI entry, `Restart=always`, starts at boot after the network. Install refuses root and a daemon that cannot start.
+- `/restart` (owner only, only under systemd, found by `INVOCATION_ID`): the reply goes first, then the daemon stops and systemd starts it again. A note in `~/.zeta/restart.json` makes the new daemon say "Zeta is back" in the chat or topic of the command (only for a note younger than 10 minutes).
 
 Next steps:
 - More heartbeat sources and triggers (webhook, file change, calendar, email).

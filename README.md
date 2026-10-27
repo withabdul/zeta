@@ -83,6 +83,21 @@ The first `zeta` run without `~/.zeta/config.json` offers the same setup (you ca
    `allow` (optional): user IDs of allowed senders. `groups` (optional): chat IDs of groups where Zeta answers. `cwd` (optional): work folder; the default is the home folder.
 4. Start: `zeta daemon` (from the repo: `bun run daemon`). Stop: Ctrl+C.
 
+#### Run as a service (Linux, systemd)
+
+On a server, run the daemon as a systemd service: it starts at boot and after a crash.
+
+```sh
+zeta service install     # as your own user, not root; sudo asks for your password
+zeta service status
+zeta service logs        # journalctl -u zeta -f
+zeta service uninstall   # ~/.zeta stays
+```
+
+`install` writes `/etc/systemd/system/zeta.service`. The service runs as the user that installs it, with its `~/.zeta` and Claude sign-in. Run `install` again after you move the repo or update bun. Stop a `zeta daemon` that runs in a terminal first: two daemons with one bot token get a conflict.
+
+In the service, the owner can send `/restart` in Telegram. The daemon stops, systemd starts it again, and Zeta sends "Zeta is back" to the chat or topic of the command. Turns that run stop.
+
 Zeta answers in private chats and in the groups in `groups`. Messages from unknown senders get no reply. Approval requests go to the chat or topic of the session; no answer in 5 minutes = deny. Approvals of allowed senders' sessions go to the owner's private chat.
 
 While Zeta works, the chat shows "typing". Replies come as Telegram rich messages: headings, lists, tables and code blocks show formatted.

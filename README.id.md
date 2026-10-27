@@ -83,6 +83,21 @@ Menjalankan `zeta` pertama kali tanpa `~/.zeta/config.json` juga menawarkan *set
    `allow` (opsional): user ID pengirim yang diizinkan. `groups` (opsional): chat ID grup tempat Zeta menjawab. `cwd` (opsional): folder kerja; bawaannya folder *home*.
 4. Jalankan: `zeta daemon` (dari repo: `bun run daemon`). Hentikan: Ctrl+C.
 
+#### Menjalankan sebagai *service* (Linux, systemd)
+
+Di server, jalankan *daemon* sebagai *service* systemd: ia menyala saat *boot* dan setelah *crash*.
+
+```sh
+zeta service install     # sebagai user-mu sendiri, bukan root; sudo meminta password
+zeta service status
+zeta service logs        # journalctl -u zeta -f
+zeta service uninstall   # ~/.zeta tetap ada
+```
+
+`install` menulis `/etc/systemd/system/zeta.service`. *Service* berjalan sebagai user yang meng-*install*-nya, dengan `~/.zeta` dan login Claude milik user itu. Jalankan `install` lagi setelah memindahkan repo atau memperbarui bun. Hentikan dulu `zeta daemon` yang jalan di terminal: dua *daemon* dengan satu token bot akan bentrok.
+
+Di dalam *service*, pemilik bisa mengirim `/restart` di Telegram. *Daemon* berhenti, systemd menyalakannya lagi, dan Zeta mengirim "Zeta is back" ke obrolan atau *topic* tempat perintah itu dikirim. Giliran yang sedang berjalan dihentikan.
+
 Zeta menjawab di obrolan pribadi dan di grup yang ada di `groups`. Pesan dari pengirim yang tidak dikenal tidak dibalas. Permintaan persetujuan dikirim ke obrolan atau *topic* sesi tersebut; tanpa jawaban dalam 5 menit = ditolak. Persetujuan untuk sesi pengirim yang diizinkan dikirim ke obrolan pribadi pemilik.
 
 Saat Zeta bekerja, obrolan menampilkan "typing". Balasan dikirim sebagai *rich message* Telegram: judul, daftar, tabel, dan blok kode tampil terformat.
