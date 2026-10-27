@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { query } from "@anthropic-ai/claude-agent-sdk";
+import type { query, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { OutputStore, PolicyEngine, Session, ToolRegistry, type ApprovalRequest } from "@zeta/core";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as z from "zod";
-import { AgentSdkEngine, CORE_PROMPT, contextBlock, MODE_PROMPTS, policyBridge, steerHook } from "../src";
+import { AgentSdkEngine, CORE_PROMPT, contextBlock, MODE_PROMPTS, policyBridge, steerHook, turnPrompt } from "../src";
 
 const registry = new ToolRegistry().register({
   name: "send_message",
@@ -94,7 +97,7 @@ describe("AgentSdkEngine", () => {
     const r = await engine([
       { type: "system", subtype: "init", session_id: "abc" },
       { type: "result", subtype: "success", result: "halo", num_turns: 3, total_cost_usd: 0.02, session_id: "abc" },
-    ]).runTurn(s, "hi");
+    ]).runTurn(s, { text: "hi" });
     expect(r).toEqual({ status: "done", text: "halo", steps: 3, costUsd: 0.02 });
     expect(s.engine).toEqual({ sessionId: "abc", costUsd: 0.02 });
     expect(s.history.at(-1)).toMatchObject({ role: "assistant", content: "halo" });
@@ -105,7 +108,7 @@ describe("AgentSdkEngine", () => {
     s.engine = { sessionId: "abc", costUsd: 0.02 };
     const r = await engine([
       { type: "result", subtype: "success", result: "ok", num_turns: 1, total_cost_usd: 0.05, session_id: "abc" },
-    ]).runTurn(s, "again");
+    ]).runTurn(s, { text: "again" });
     expect(r.costUsd).toBeCloseTo(0.03);
   });
 
@@ -116,22 +119,56 @@ describe("AgentSdkEngine", () => {
       return fakeQuery([{ type: "result", subtype: "success", result: "ok", num_turns: 1, total_cost_usd: 0, session_id: "abc" }])(args as never);
     }) as unknown as typeof query;
     const s = new Session("s1", "coding-edit", process.cwd());
-    await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(s, "fix it");
+    await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(s, { text: "fix it" });
     expect(calls[0]!.options.systemPrompt).toBe(CORE_PROMPT);
     expect(calls[0]!.prompt).toStartWith("<context>\nmode: coding-edit\n");
     expect(calls[0]!.prompt).toEndWith("</context>\n\nfix it");
     expect(s.history[0]).toEqual({ role: "user", content: "fix it" });
 
     const dynamic = () => [{ label: "memory", text: "profile.name: Abdul" }];
-    await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn, dynamic }).runTurn(s, "hi");
+    await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn, dynamic }).runTurn(s, { text: "hi" });
     expect(calls[1]!.prompt).toEndWith("</context>\n\n<memory>\nprofile.name: Abdul\n</memory>\n\nhi");
+  });
+
+  test("images go as one streaming-input message with base64 blocks; history keeps the media", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "zeta-img-"));
+    try {
+      const path = join(dir, "a.png");
+      writeFileSync(path, "png bytes");
+      const photo = { kind: "image" as const, path, mime: "image/png" };
+      const prompts: unknown[] = [];
+      const queryFn = ((args: { prompt: unknown }) => {
+        prompts.push(args.prompt);
+        return fakeQuery([{ type: "result", subtype: "success", result: "a cat", num_turns: 1, total_cost_usd: 0, session_id: "abc" }])(args as never);
+      }) as unknown as typeof query;
+      const s = new Session("s1", "assistant", process.cwd());
+      const e = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn });
+      expect(e.accepts).toEqual({ image: true, video: false });
+      const r = await e.runTurn(s, { text: "what is this?", media: [photo] });
+      expect(r.text).toBe("a cat");
+      const sent: SDKUserMessage[] = [];
+      for await (const m of prompts[0] as AsyncIterable<SDKUserMessage>) sent.push(m);
+      expect(sent).toHaveLength(1);
+      const content = sent[0]!.message.content as { type: string; text?: string; source?: unknown }[];
+      expect(content[0]!.type).toBe("text");
+      expect(content[0]!.text).toEndWith("</context>\n\nwhat is this?");
+      expect(content[1]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: Buffer.from("png bytes").toString("base64") } });
+      expect(s.history[0]).toEqual({ role: "user", content: "what is this?", media: [photo] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("turnPrompt: text only stays a string; a video is not sent", async () => {
+    expect(await turnPrompt("hi")).toBe("hi");
+    expect(await turnPrompt("hi", [{ kind: "video", path: "/x.mp4", mime: "video/mp4" }])).toBe("hi");
   });
 
   test("max turns maps to a budget stop", async () => {
     const s = new Session("s1", "coding-edit", process.cwd());
     const r = await engine([
       { type: "result", subtype: "error_max_turns", num_turns: 40, total_cost_usd: 1, session_id: "abc" },
-    ]).runTurn(s, "fix it");
+    ]).runTurn(s, { text: "fix it" });
     expect(r).toMatchObject({ status: "budget", reason: "error_max_turns" });
   });
 
@@ -144,7 +181,7 @@ describe("AgentSdkEngine", () => {
       })()) as unknown as typeof query;
     const stop = new AbortController();
     const s = new Session("s1", "assistant", process.cwd());
-    const turn = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(s, "hi", stop.signal);
+    const turn = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(s, { text: "hi" }, stop.signal);
     await Bun.sleep(0);
     stop.abort();
     expect(await turn).toMatchObject({ status: "stopped" });
@@ -157,7 +194,7 @@ describe("AgentSdkEngine", () => {
     stop.abort();
     const r = await new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn }).runTurn(
       new Session("s1", "assistant", process.cwd()),
-      "hi",
+      { text: "hi" },
       stop.signal,
     );
     expect(r.status).toBe("stopped");
