@@ -1,5 +1,5 @@
 import { checkTimeZone } from "@zeta/core";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -14,8 +14,11 @@ export interface CliConfig {
   efforts?: Record<string, string>;
   /** Messages typed while the agent works go in after its next tool call. Undefined = on. */
   steer?: boolean;
-  /** Models of the other roles. provider and model above are the default role. A missing role uses the default model. */
-  roles?: { smol?: RoleModel; vision?: RoleModel };
+  /**
+   * Models of the other roles. provider and model above are the default role. A missing role uses the default model.
+   * The "vision" role of older versions is ignored: the default model reads images.
+   */
+  roles?: { smol?: RoleModel };
   /** The memory writer runs after each turn with the smol model. Undefined = off. */
   memoryAuto?: boolean;
   /** Telegram channel of the daemon (06, D10). The bot token is in the keys file as "telegram". */
@@ -79,6 +82,27 @@ export const SCHEDULER_PATH = join(homedir(), ".zeta", "scheduler.db");
 export const SUPERVISOR_PID_PATH = join(homedir(), ".zeta", "daemon.pid");
 /** Output of the daemon under `zeta daemon --supervise`. */
 export const DAEMON_LOG_PATH = join(homedir(), ".zeta", "logs", "daemon.log");
+/** Photos and videos from Telegram, and video frames: one folder per day (YYYY-MM-DD). */
+export const MEDIA_DIR = join(homedir(), ".zeta", "media");
+/** Media folders older than this are removed when the daemon starts. */
+export const MEDIA_KEEP_DAYS = 7;
+
+/** The folder of today in MEDIA_DIR (UTC date, as the Telegram adapter uses). */
+export const mediaDayDir = (dir = MEDIA_DIR, now = new Date()) => join(dir, now.toISOString().slice(0, 10));
+
+/** Removes the day folders of MEDIA_DIR that are older than keepDays. Returns the removed names. */
+export function cleanMedia(dir = MEDIA_DIR, keepDays = MEDIA_KEEP_DAYS, now = new Date()): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const oldest = new Date(now.getTime() - keepDays * 86_400_000).toISOString().slice(0, 10);
+  const old = names.filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n) && n < oldest);
+  for (const n of old) rmSync(join(dir, n), { recursive: true, force: true });
+  return old;
+}
 
 export function loadConfig(path = CONFIG_PATH): CliConfig {
   try {
@@ -114,16 +138,16 @@ export function saveConfig(change: CliConfig, path = CONFIG_PATH): void {
   writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
 }
 
-/**
- * The saved model and effort of a role, for a process without the /model picker (the daemon).
- * Undefined model = the provider default. An unset role uses the default role.
- */
 /** The owner's time zone from the config, checked; undefined = the system zone. Throws on a name that is not known. */
 export function ownerTimeZone(config: CliConfig): string | undefined {
   return config.timezone === undefined ? undefined : checkTimeZone(config.timezone);
 }
 
-export function savedRole(config: CliConfig, role: "default" | "smol" | "vision"): { provider: string; model?: string; effort?: Effort } {
+/**
+ * The saved model and effort of a role, for a process without the /model picker (the daemon).
+ * Undefined model = the provider default. An unset role uses the default role.
+ */
+export function savedRole(config: CliConfig, role: "default" | "smol"): { provider: string; model?: string; effort?: Effort } {
   const own = role === "default" ? undefined : config.roles?.[role];
   const provider = own?.provider ?? config.provider ?? "anthropic";
   const model = own ? (own.model === "default" ? undefined : own.model) : config.model;

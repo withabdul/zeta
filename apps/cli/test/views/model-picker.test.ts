@@ -126,20 +126,23 @@ describe("model picker roles", () => {
     expect(smol.role).toBe("smol");
     expect(smol.m).toBe(1);
     expect(run(smol, key("return")).effect).toMatchObject({ choice: { role: "smol", model: "sonnet" } });
-    // vision is not set: no mark, Enter sets it.
-    const vision = run(smol, key("tab", { shift: true })).state;
-    expect(vision.role).toBe("vision");
-    expect(vision.current.unset).toBe(true);
-    expect(pickerLines(vision, 120, 30).map(strip).join("\n")).not.toContain("✓");
-    expect(vision.m).toBe(0);
-    expect(run(vision, key("down"), key("return")).effect).toMatchObject({ choice: { role: "vision", model: "sonnet" } });
-    expect(run(vision, key("r")).state.role).toBe("default");
+    expect(run(smol, key("r")).state.role).toBe("default");
+  });
+
+  test("an unset role: no mark, Enter sets it", () => {
+    const smol = run(initialPicker(rows, { provider: "anthropic", model: "opus" }), ready, key("r")).state;
+    expect(smol.role).toBe("smol");
+    expect(smol.current.unset).toBe(true);
+    expect(pickerLines(smol, 120, 30).map(strip).join("\n")).not.toContain("✓");
+    expect(smol.m).toBe(0);
+    expect(run(smol, key("down"), key("return")).effect).toMatchObject({ choice: { role: "smol", model: "sonnet" } });
   });
 
   test("the role bar shows the role, what it is for, and its model", () => {
     const s = run(initialPicker(rows, { provider: "anthropic", model: "opus" }, {}, roles, "smol"), ready).state;
     const wide = pickerLines(s, 120, 30).map(strip).join("\n");
-    expect(wide).toContain("Role  default  smol  vision");
+    expect(wide).toContain("Role  default  smol ");
+    expect(wide).not.toContain("vision");
     expect(wide).toContain("small background work: memory writer · now: anthropic / sonnet");
     expect(pickerLines(s, 70, 20).map(strip)[0]).toContain("smol · Anthropic › Sonnet");
   });

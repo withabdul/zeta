@@ -15,13 +15,12 @@ export function closestEffort(wanted: Effort, supported: readonly Effort[]): Eff
 }
 
 /** Kinds of work, each with its own model (D9). An unset role uses the default model. */
-export const ROLES = ["default", "smol", "vision"] as const;
+export const ROLES = ["default", "smol"] as const;
 export type ModelRole = (typeof ROLES)[number];
 
 export const ROLE_INFO: Record<ModelRole, string> = {
   default: "the main agent",
   smol: "small background work: memory writer",
-  vision: "image input",
 };
 
 export interface ProviderModel {
