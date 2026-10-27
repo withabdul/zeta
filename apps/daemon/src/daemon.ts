@@ -1,15 +1,32 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
-import { GATEWAY_PATH, MEMORY_PATH, savedRole, type CliConfig } from "@zeta/config";
-import { OutputStore, PolicyEngine, Session, ToolRegistry, type Mode } from "@zeta/core";
-import { Approvals, SessionManager, SessionStore, TelegramAdapter, type InboundEvent } from "@zeta/gateway";
+import { CONFIG_PATH, GATEWAY_PATH, MEMORY_PATH, ownerTimeZone, SCHEDULER_PATH, savedRole, watchConfig, type CliConfig, type ConfigWatch } from "@zeta/config";
+import { OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, type Mode, type TurnResult } from "@zeta/core";
+import { Approvals, SessionManager, SessionStore, TelegramAdapter, type Command, type InboundEvent } from "@zeta/gateway";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
-import { globTool } from "@zeta/tools";
+import {
+  EVENT_TYPE,
+  FOLLOWUP_TYPE,
+  HEARTBEAT_MINUTES,
+  InterruptPolicy,
+  jobLine,
+  JobStore,
+  MUTE_PREFIX,
+  mutedTypes,
+  Scheduler,
+  schedulerTools,
+  type HeartbeatSource,
+  type ScheduledRun,
+} from "@zeta/scheduler";
+import { globTool, settingsTools } from "@zeta/tools";
 import { homedir } from "node:os";
 
-// The Zeta daemon (01, 06): Telegram channel, sessions, approvals. The CLI runs on its own for now.
+// The Zeta daemon (01, 06): Telegram channel, sessions, approvals, scheduler. The CLI runs on its own for now.
 
 /** Built-in tools for allowed senders: no file or shell tools. */
 const GUEST_TOOLS = ["WebSearch", "WebFetch"];
+
+/** Settings that apply only after a restart: the channel and the trust lists (05) do not change while the daemon runs. */
+const RESTART_KEYS = ["telegram"];
 
 export interface DaemonOptions {
   config: CliConfig;
@@ -17,6 +34,11 @@ export interface DaemonOptions {
   log: (line: string) => void;
   memoryPath?: string;
   gatewayPath?: string;
+  schedulerPath?: string;
+  /** The file to watch for changes. Undefined = ~/.zeta/config.json. */
+  configPath?: string;
+  /** Telegram polling stopped and does not come back: the daemon cannot get messages. */
+  onFatal?: (error: unknown) => void;
 }
 
 export class Daemon {
@@ -25,22 +47,31 @@ export class Daemon {
   readonly approvals: Approvals;
   readonly telegram: TelegramAdapter;
   readonly manager: SessionManager;
+  readonly jobs: JobStore;
+  readonly scheduler: Scheduler;
+  private readonly cwd: string;
   private readonly owner: AgentSdkEngine;
   private readonly guest: AgentSdkEngine;
   private memoryRuns: Promise<void> = Promise.resolve();
+  /** The settings in use. telegram stays as it was at start until a restart. */
+  private config: CliConfig;
+  private watcher?: ConfigWatch;
 
   constructor(private readonly o: DaemonOptions) {
+    this.config = o.config;
     const tg = o.config.telegram;
     const token = o.keys.telegram;
     if (!tg?.owner) throw new Error('no Telegram owner: set "telegram": { "owner": <your user ID> } in ~/.zeta/config.json');
     if (!token) throw new Error('no Telegram bot token: set "telegram" in ~/.zeta/secrets/keys.json');
+    const timeZone = ownerTimeZone(o.config);
 
     this.memory = new MemoryStore(o.memoryPath ?? MEMORY_PATH);
     this.memory.decay();
     this.store = new SessionStore(o.gatewayPath ?? GATEWAY_PATH);
-    this.telegram = new TelegramAdapter({ token, owner: tg.owner, allow: tg.allow, log: o.log });
-    // Approvals go to the owner's private chat; its ID is the owner's user ID.
-    this.approvals = new Approvals((msg) => this.telegram.send(String(tg.owner), msg));
+    this.jobs = new JobStore(o.schedulerPath ?? SCHEDULER_PATH, undefined, timeZone);
+    this.telegram = new TelegramAdapter({ token, owner: tg.owner, allow: tg.allow, groups: tg.groups, log: o.log, onStopped: o.onFatal });
+    // Approvals go to the chat or topic of the session.
+    this.approvals = new Approvals((msg, req) => this.telegram.send(ownerChat(tg.owner, req.origin), msg));
 
     const { model, effort } = savedRole(o.config, "default");
     const common = {
@@ -50,19 +81,26 @@ export class Daemon {
       model,
       effort,
       apiKey: o.keys.anthropic,
+      timeZone,
     };
     this.owner = new AgentSdkEngine({
       ...common,
-      registry: [globTool, ...memoryTools(this.memory)].reduce((r, t) => r.register(t), new ToolRegistry()),
+      registry: [globTool, ...memoryTools(this.memory), ...schedulerTools(this.jobs), ...settingsTools(o.configPath ?? CONFIG_PATH)].reduce((r, t) => r.register(t), new ToolRegistry()),
       dynamic: (_s, userText) => {
         const block = memoryBlock(this.memory, userText);
         return block ? [block] : [];
       },
     });
     // Allowed senders do not see the owner's memory and cannot use file or shell tools.
-    this.guest = new AgentSdkEngine({ ...common, registry: new ToolRegistry(), builtinTools: GUEST_TOOLS });
+    // Approvals of their sessions go to the owner's private chat, not to the guest's chat.
+    this.guest = new AgentSdkEngine({
+      ...common,
+      approve: (req) => this.approvals.request({ ...req, origin: undefined }),
+      registry: new ToolRegistry(),
+      builtinTools: GUEST_TOOLS,
+    });
 
-    const cwd = tg.cwd ?? homedir();
+    const cwd = (this.cwd = tg.cwd ?? homedir());
     this.manager = new SessionManager({
       adapters: [this.telegram],
       store: this.store,
@@ -73,27 +111,120 @@ export class Daemon {
       afterTurn: (s, ownerText, r) => {
         if (s.trust === "owner") this.writeMemory(s, ownerText, r.text);
       },
+      commands: ownerCommands(this.jobs, this.memory),
+      log: o.log,
+    });
+
+    const sc = o.config.scheduler ?? {};
+    const router = savedRole(o.config, "smol");
+    this.scheduler = new Scheduler({
+      store: this.jobs,
+      policy: new InterruptPolicy(sc, timeZone),
+      notify: (text, origin) => this.telegram.send(ownerChat(tg.owner, origin), { text, markdown: true }),
+      runTurn: (run, signal) => this.runScheduled(run, signal),
+      muted: () => mutedTypes(preferenceMap(this.memory)),
+      // everyMinutes 0 = off; a config change can turn it on.
+      heartbeat: { sources: [suggestionSource(this.memory)], completer: this.owner, model: router.model, effort: router.effort, everyMinutes: sc.heartbeatMinutes ?? HEARTBEAT_MINUTES },
       log: o.log,
     });
   }
 
   async start() {
     await this.telegram.start(this.manager.handle);
-    this.o.log(`telegram: polling · owner ${this.o.config.telegram!.owner} · ${this.o.config.telegram!.allow?.length ?? 0} allowed senders`);
+    const tg = this.config.telegram!;
+    this.o.log(`telegram: polling · owner ${tg.owner} · ${tg.allow?.length ?? 0} allowed senders · ${tg.groups?.length ?? 0} groups`);
+    this.scheduler.start();
+    this.o.log(`scheduler: ${this.jobs.count()} jobs · time zone ${this.jobs.timeZone ?? `${systemTimeZone()} (system)`}`);
+    this.watchConfig();
   }
 
   async stop() {
+    this.watcher?.close();
+    await this.scheduler.stop();
     this.manager.stopAll();
     this.approvals.denyAll();
     await this.telegram.stop();
     await this.memoryRuns;
     this.store.close();
+    this.jobs.close();
+  }
+
+  /**
+   * Applies changed settings while the daemon runs. All values are checked first: a bad value
+   * changes nothing. Returns the message for the owner, or undefined when nothing changed.
+   */
+  applyConfig(next: CliConfig): string | undefined {
+    const changed = changedKeys(this.config, next);
+    if (!changed.length) return undefined;
+    let timeZone: string | undefined;
+    let policy: InterruptPolicy;
+    try {
+      timeZone = ownerTimeZone(next);
+      policy = new InterruptPolicy(next.scheduler ?? {}, timeZone);
+    } catch (e) {
+      return `config.json changed, but it has an error: ${e instanceof Error ? e.message : String(e)}. The old settings stay.`;
+    }
+
+    const lines: string[] = [];
+    if (timeZone !== this.jobs.timeZone) {
+      this.jobs.setTimeZone(timeZone);
+      lines.push(`Time zone: ${timeZone ?? `${systemTimeZone()} (system)`}. Cron jobs have new next run times.`);
+    }
+    this.owner.timeZone = this.guest.timeZone = timeZone;
+    const main = savedRole(next, "default");
+    for (const e of [this.owner, this.guest]) {
+      e.model = main.model;
+      e.effort = main.effort;
+    }
+    const router = savedRole(next, "smol");
+    this.scheduler.configure({
+      policy,
+      heartbeat: { everyMinutes: next.scheduler?.heartbeatMinutes ?? HEARTBEAT_MINUTES, model: router.model, effort: router.effort },
+    });
+    this.config = { ...next, telegram: this.config.telegram };
+
+    const live = changed.filter((k) => !RESTART_KEYS.includes(k));
+    const restart = changed.filter((k) => RESTART_KEYS.includes(k));
+    if (live.length) lines.unshift(`Settings changed and applied: ${live.join(", ")}.`);
+    if (restart.length) lines.push(`Settings changed: ${restart.join(", ")}. Restart the daemon to apply them.`);
+    return lines.join("\n");
+  }
+
+  private watchConfig() {
+    try {
+      this.watcher = watchConfig({
+        path: this.o.configPath,
+        onChange: (next) => this.tellOwner(this.applyConfig(next)),
+        onError: (error) => this.tellOwner(`${error}. The old settings stay.`),
+      });
+    } catch (e) {
+      this.o.log(`config watch: ${e instanceof Error ? e.message : String(e)}; changes need a restart`);
+    }
+  }
+
+  private tellOwner(text: string | undefined) {
+    if (!text) return;
+    this.o.log(`config: ${text.replaceAll("\n", " ")}`);
+    void this.telegram.send(String(this.config.telegram!.owner), { text }).catch((e) => this.o.log(`config notice failed: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
+  /** A scheduled turn runs for the owner in a background session (06). A cron job keeps its session between runs. */
+  private async runScheduled(run: ScheduledRun, signal: AbortSignal): Promise<TurnResult> {
+    const prefs = preferenceMap(this.memory);
+    const s = (run.once ? undefined : this.store.load(run.key, prefs)) ?? new Session(crypto.randomUUID(), "background", this.cwd, prefs);
+    if (run.guarded) s.guarded = true;
+    s.origin = run.origin;
+    try {
+      return await this.owner.runTurn(s, run.text, signal);
+    } finally {
+      if (!run.once) this.store.save(run.key, s);
+    }
   }
 
   /** Same rule as the CLI: off unless the owner turned it on (/memory auto on). One run at a time. */
   private writeMemory(s: Session, ownerText: string, replyText: string) {
-    if (!this.o.config.memoryAuto) return;
-    const { model, effort } = savedRole(this.o.config, "smol");
+    if (!this.config.memoryAuto) return;
+    const { model, effort } = savedRole(this.config, "smol");
     this.memoryRuns = this.memoryRuns.then(async () => {
       try {
         const r = await writeMemory(this.memory, this.owner, { ownerText, replyText, guarded: s.guarded, sessionId: s.id, model, effort });
@@ -112,6 +243,14 @@ export class Daemon {
   }
 }
 
+/**
+ * The Telegram conversation for a message to the owner: the chat or topic of origin (a Telegram
+ * session key), else the owner's private chat. Its ID is the owner's user ID.
+ */
+export function ownerChat(owner: number, origin?: string): string {
+  return origin?.startsWith("telegram:") ? origin.slice("telegram:".length) : String(owner);
+}
+
 /** Owner chats run in assistant mode. Allowed senders run in chat mode: the mode mask removes file and shell tools (02). */
 export function newSession(e: InboundEvent, cwd: string, prefs: Map<string, string>): Session {
   const owner = e.sender.trust === "owner";
@@ -119,4 +258,61 @@ export function newSession(e: InboundEvent, cwd: string, prefs: Map<string, stri
   const s = new Session(crypto.randomUUID(), mode, cwd, owner ? prefs : new Map());
   s.trust = e.sender.trust;
   return s;
+}
+
+/** Owner commands for the schedule and for muted notices. */
+export function ownerCommands(jobs: JobStore, memory: MemoryStore): Command[] {
+  return [
+    {
+      name: "/jobs",
+      help: "list the scheduled tasks; /jobs rm <id> cancels one",
+      run: (_e, args) => {
+        const [sub, id] = args.split(/\s+/);
+        if (sub === "rm") {
+          if (!id) return "Usage: /jobs rm <id>";
+          return jobs.remove(id) ? `Cancelled ${id}.` : `No scheduled task ${id}.`;
+        }
+        const list = jobs.list();
+        return list.length ? ["Scheduled tasks:", ...list.map((j) => jobLine(j, jobs.timeZone))].join("\n") : "No scheduled tasks.";
+      },
+    },
+    {
+      name: "/mute",
+      help: "stop the notices of an event type: /mute <type>",
+      run: (_e, type) => {
+        if (!EVENT_TYPE.test(type)) return "Usage: /mute <type>. The type is in each notice.";
+        if (type === FOLLOWUP_TYPE) return "Follow-ups cannot be muted: a mute would stop all later follow-ups too. Cancel one with /jobs rm <id>.";
+        memory.write({ subject: `${MUTE_PREFIX}${type}`, value: "Do not send notices of this event type: the owner said they are not useful.", source: "owner_said" });
+        return `Muted ${type}. /unmute ${type} turns it on again.`;
+      },
+    },
+    {
+      name: "/unmute",
+      help: "send the notices of an event type again: /unmute <type>",
+      run: (_e, type) => {
+        if (!EVENT_TYPE.test(type)) return "Usage: /unmute <type>";
+        return memory.invalidate(`${MUTE_PREFIX}${type}`) ? `Unmuted ${type}.` : `${type} is not muted.`;
+      },
+    },
+  ];
+}
+
+/** Heartbeat source: memory suggestions that wait for the owner's review (04). */
+export function suggestionSource(memory: MemoryStore): HeartbeatSource {
+  return {
+    name: "memory",
+    check: (since) =>
+      memory
+        .pending()
+        .filter((s) => new Date(s.at) > since)
+        .map((s) => ({ source: "memory", type: "memory_suggestion", line: `Memory suggestion waits for review: ${s.subject} = ${s.value} (now: ${memory.get(s.subject)?.value ?? "none"})` })),
+  };
+}
+
+/** Top-level keys whose values differ. */
+export function changedKeys(a: CliConfig, b: CliConfig): string[] {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  return [...keys].filter((k) => JSON.stringify(ra[k]) !== JSON.stringify(rb[k])).sort();
 }
