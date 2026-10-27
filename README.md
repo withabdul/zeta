@@ -98,6 +98,21 @@ zeta service uninstall   # ~/.zeta stays
 
 In the service, the owner can send `/restart` in Telegram. The daemon stops, systemd starts it again, and Zeta sends "Zeta is back" to the chat or topic of the command. Turns that run stop.
 
+#### Run at login (Windows)
+
+On a Windows laptop, the same commands start Zeta after you log in, with no window, and again after a crash:
+
+```sh
+zeta service install     # no admin rights; Zeta starts now
+zeta service status
+zeta service logs        # ~/.zeta/logs/daemon.log, until Ctrl+C
+zeta service uninstall   # ~/.zeta stays
+```
+
+`install` writes the value `Zeta` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. It runs `zeta daemon --supervise` in `conhost --headless`. The supervisor starts the daemon, and starts it again after `/restart` (1 s) or a crash (10 s). The output goes to `~/.zeta/logs/daemon.log`; at the start of the supervisor, a log larger than 5 MB moves to `daemon.log.1`. Run `install` again after you move the repo or update bun. If you turn off Zeta in Settings > Apps > Startup, Windows does not start it at login, but `status` still shows "on".
+
+You can also run `zeta daemon --supervise` yourself in a terminal, on any system.
+
 Zeta answers in private chats and in the groups in `groups`. Messages from unknown senders get no reply. Approval requests go to the chat or topic of the session; no answer in 5 minutes = deny. Approvals of allowed senders' sessions go to the owner's private chat.
 
 While Zeta works, the chat shows "typing". Replies come as Telegram rich messages: headings, lists, tables and code blocks show formatted.

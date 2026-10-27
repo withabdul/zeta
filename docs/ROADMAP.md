@@ -67,7 +67,8 @@ Step 2 (done):
 
 Step 3 (done, owner decision 2026-10-27):
 - `zeta service install | uninstall | status | logs` (Linux): a systemd system service at `/etc/systemd/system/zeta.service`, `User=` the owner, absolute paths of bun and the CLI entry, `Restart=always`, starts at boot after the network. Install refuses root and a daemon that cannot start.
-- `/restart` (owner only, only under systemd, found by `INVOCATION_ID`): the reply goes first, then the daemon stops and systemd starts it again. A note in `~/.zeta/restart.json` makes the new daemon say "Zeta is back" in the chat or topic of the command (only for a note younger than 10 minutes).
+- Windows (owner decision 2026-10-27, laptop, start at login is enough): `zeta service` writes the per-user Run key (no admin) with `conhost --headless … zeta daemon --supervise`, and starts it now. `zeta daemon --supervise` (any system) starts the daemon again after an exit (1 s after code 0, 10 s after a crash), writes `~/.zeta/logs/daemon.log` (moved to `.1` above 5 MB) and `~/.zeta/daemon.pid`. `status` and `uninstall` find the supervisor by the PID file; `taskkill /T /F` stops it with the daemon.
+- `/restart` (owner only, only under a supervisor: systemd, found by `INVOCATION_ID`, or `--supervise`, found by `ZETA_SUPERVISED`): the reply goes first, then the daemon stops and systemd starts it again. A note in `~/.zeta/restart.json` makes the new daemon say "Zeta is back" in the chat or topic of the command (only for a note younger than 10 minutes).
 
 Next steps:
 - More heartbeat sources and triggers (webhook, file change, calendar, email).
