@@ -14,7 +14,13 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
 
 ## Next
 
-Items are in work order. Items that need paid API usage are marked **($)**.
+Items that need paid API usage are marked **($)**.
+
+Priority now (owner decision 2026-10-27). These go before the other open steps; the items below keep their full lists:
+
+1. **Files and images** (item 2): the owner sends a file or an image in Telegram, and Zeta reads it. Images use the `vision` role (item 1).
+2. **Multiline input in the REPL** (item 3): the owner writes a message with more than one line in the CLI.
+3. Then the other open steps, in the order of the items below.
 
 ### 1. Memory — `packages/memory` (04)
 
@@ -37,7 +43,7 @@ Next steps:
 - Deep read tier (needs subagents, 07).
 - Episode merge into monthly summaries (needs a model call).
 - Preference binding in tool defaults (needs tools with preference arguments, from the gateway).
-- Use of the vision role (needs image input).
+- Use of the vision role (needs image input; with priority 1).
 
 ### 2. Gateway and Telegram — `packages/gateway`, `packages/scheduler`, `apps/daemon` (06, D10)
 
@@ -74,13 +80,14 @@ Next steps:
 - More heartbeat sources and triggers (webhook, file change, calendar, email).
 - Background tasks and `/tasks` (needs subagents, 07).
 - Idle session compaction. History of the Zeta engine in SQLite (the Agent SDK keeps its own history now).
-- Files and images.
+- Files and images (priority 1).
 - Stream the reply while the model writes it (`sendRichMessageDraft`, private chats only). Needs partial text from the engine.
 - CLI as a client of the daemon.
 - `packages/runner`: shell runner with a clean environment, timeout and output limit. Needed for item 4, where Zeta runs shell commands itself.
 
 ### 3. CLI and tools polish — `apps/cli`, `packages/tools`
 
+- Multiline input in the REPL (priority 2).
 - More tools in `packages/tools`.
 - Fixes found in daily use.
 
