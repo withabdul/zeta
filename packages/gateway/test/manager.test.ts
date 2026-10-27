@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Session, type TurnResult } from "@zeta/core";
-import { Approvals, replyText, SessionManager, SessionStore, type ChannelAdapter, type InboundEvent, type OutboundMessage } from "../src";
+import { Approvals, HELP, replyText, SessionManager, SessionStore, type ChannelAdapter, type Command, type InboundEvent, type OutboundMessage } from "../src";
 
 class FakeAdapter implements ChannelAdapter {
   readonly channel = "test";
@@ -10,6 +10,10 @@ class FakeAdapter implements ChannelAdapter {
   async stop() {}
   async send(to: string, msg: OutboundMessage) {
     this.sent.push({ to, msg });
+  }
+  readonly typings: string[] = [];
+  async typing(to: string) {
+    this.typings.push(to);
   }
   texts = () => this.sent.map((s) => s.msg.text);
 }
@@ -34,7 +38,7 @@ function gate() {
   return { opened, release };
 }
 
-function setup(run?: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>) {
+function setup(run?: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>, commands?: Command[]) {
   const adapter = new FakeAdapter();
   const store = new SessionStore(":memory:");
   const approvals = new Approvals((m) => adapter.send("owner", m));
@@ -54,6 +58,7 @@ function setup(run?: (s: Session, text: string, signal: AbortSignal) => Promise<
       return run ? run(s, text, signal) : done(`echo ${text}`);
     },
     afterTurn: (_s, text) => after.push(text),
+    commands,
   });
   const idle = async () => {
     for (let i = 0; i < 20; i++) await Bun.sleep(0);
@@ -66,9 +71,32 @@ describe("SessionManager", () => {
     const { adapter, manager, after, store, idle } = setup();
     manager.handle(event({ text: "hello" }));
     await idle();
-    expect(adapter.sent).toEqual([{ to: "c1", msg: { text: "echo hello" } }]);
+    expect(adapter.sent).toEqual([{ to: "c1", msg: { text: "echo hello", markdown: true } }]);
     expect(after).toEqual(["hello"]);
     expect(store.load("test:c1")).toBeDefined();
+  });
+
+  test("the session's origin is its session key, and the reply goes to its topic", async () => {
+    const origins: (string | undefined)[] = [];
+    const first = setup(async (s) => (origins.push(s.origin), done("ok")));
+    first.manager.handle(event({ conversationId: "-100:t3:u1" }));
+    await first.idle();
+    expect(origins).toEqual(["test:-100:t3:u1"]);
+    expect(first.adapter.sent[0]!.to).toBe("-100:t3:u1");
+  });
+
+  test("typing shows while a turn runs and stops after it; command replies are plain text", async () => {
+    const g = gate();
+    const { adapter, manager, idle } = setup(async () => (await g.opened, done("ok")));
+    manager.handle(event({ conversationId: "c9" }));
+    await idle();
+    expect(adapter.typings).toEqual(["c9"]);
+    g.release();
+    await idle();
+    manager.handle(event({ kind: "command", text: "/status", conversationId: "c9" }));
+    await idle();
+    expect(adapter.typings).toEqual(["c9"]);
+    expect(adapter.sent.map((s) => s.msg.markdown)).toEqual([true, undefined]);
   });
 
   test("one turn at a time per session: the next message waits", async () => {
@@ -165,6 +193,22 @@ describe("SessionManager", () => {
     expect(texts[0]).toBe("No session yet.");
     expect(texts[2]).toContain("Mode: assistant");
     expect(texts[3]).toContain("/stop");
+  });
+
+  test("more commands: the owner can run them and sees them in the help; other senders cannot", async () => {
+    const args: string[] = [];
+    const jobs: Command = { name: "/jobs", help: "list jobs", run: (_e, a) => (args.push(a), "the jobs") };
+    const { adapter, manager, turns, idle } = setup(undefined, [jobs]);
+    manager.handle(event({ kind: "command", text: "/jobs@zeta_bot  rm abc " }));
+    manager.handle(event({ kind: "command", text: "/start" }));
+    manager.handle(event({ kind: "command", text: "/jobs", sender: { id: "2", trust: "allowed-sender" }, conversationId: "c2" }));
+    await idle();
+    expect(args).toEqual(["rm abc"]);
+    const to = (c: string) => adapter.sent.filter((s) => s.to === c).map((s) => s.msg.text);
+    expect(to("c1")).toContain("the jobs");
+    expect(to("c1")).toContain(`${HELP}\n/jobs: list jobs`);
+    expect(to("c2")).toEqual([HELP]);
+    expect(turns).toEqual([]);
   });
 
   test("only the owner can answer an approval", async () => {

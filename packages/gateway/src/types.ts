@@ -32,12 +32,16 @@ export interface Button {
 export interface OutboundMessage {
   text: string;
   buttons?: Button[];
+  /** The text is Markdown from the model. A channel with capabilities.markdown shows it formatted; others send it as it is. */
+  markdown?: boolean;
 }
 
 export interface ChannelAdapter {
   readonly channel: string;
   start(onEvent: (e: InboundEvent) => void): Promise<void>;
   send(conversationId: string, msg: OutboundMessage): Promise<void>;
+  /** Shows "typing" in the chat for a few seconds. Optional. */
+  typing?(conversationId: string): Promise<void>;
   stop(): Promise<void>;
   capabilities: { markdown: boolean; maxLength: number; buttons: boolean; files: boolean };
 }

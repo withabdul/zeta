@@ -17,7 +17,22 @@ export interface ManagerOptions {
   runTurn: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>;
   /** After a turn that is done (memory writer). */
   afterTurn?: (s: Session, ownerText: string, r: TurnResult) => void;
+  /** More commands, for the owner only. */
+  commands?: Command[];
+  /** Time between "typing" actions. Test seam. */
+  typingMs?: number;
   log?: (line: string) => void;
+}
+
+const TYPING_MS = 4_000;
+
+export interface Command {
+  /** With the slash: "/jobs". */
+  name: string;
+  /** One line for the help text. */
+  help: string;
+  /** args: the text after the name. Returns the reply. */
+  run(e: InboundEvent, args: string): string | Promise<string>;
 }
 
 interface Live {
@@ -27,12 +42,13 @@ interface Live {
   turn?: AbortController;
 }
 
-export const HELP = [
-  "Commands:",
+const BASE_HELP = [
   "/stop: stop the current turn and clear the queue",
   "/new: start a new session",
   "/status: show the session state",
-].join("\n");
+];
+
+export const HELP = ["Commands:", ...BASE_HELP].join("\n");
 
 export class SessionManager {
   private readonly live = new Map<string, Live>();
@@ -73,7 +89,8 @@ export class SessionManager {
   }
 
   private async command(e: InboundEvent) {
-    const name = (e.text ?? "").trim().split(/\s+/)[0]!.toLowerCase().replace(/@.*$/, "");
+    const text = (e.text ?? "").trim();
+    const name = text.split(/\s+/)[0]!.toLowerCase().replace(/@.*$/, "");
     const key = sessionKey(e);
     const l = this.live.get(key);
     if (name === "/stop") {
@@ -104,8 +121,12 @@ export class SessionManager {
       ];
       return this.reply(e, lines.join("\n"));
     }
+    // More commands are for the owner only. Other senders see only the base commands.
+    const extra = e.sender.trust === "owner" ? (this.o.commands ?? []) : [];
+    const cmd = extra.find((c) => c.name === name);
+    if (cmd) return this.reply(e, await cmd.run(e, text.slice(text.split(/\s+/)[0]!.length).trim()));
     // Telegram sends /start when a chat opens.
-    return this.reply(e, HELP);
+    return this.reply(e, ["Commands:", ...BASE_HELP, ...extra.map((c) => `${c.name}: ${c.help}`)].join("\n"));
   }
 
   private enqueue(e: InboundEvent, text: string) {
@@ -113,6 +134,8 @@ export class SessionManager {
     let l = this.live.get(key);
     if (!l) {
       const session = this.o.store.load(key, this.o.prefs?.()) ?? this.o.newSession(e);
+      // Replies, notices and approvals of this session go back to its chat or topic.
+      session.origin = key;
       l = { session, queue: [] };
       this.live.set(key, l);
     }
@@ -124,30 +147,43 @@ export class SessionManager {
     while (l.queue.length) {
       const text = l.queue.shift()!;
       const turn = (l.turn = new AbortController());
+      const stopTyping = this.typing(e);
       let r: TurnResult;
       try {
         r = await this.o.runTurn(l.session, text, turn.signal);
       } catch (err) {
         r = { status: "error", text: "", steps: 0, costUsd: 0, reason: message(err) };
       } finally {
+        stopTyping();
         l.turn = undefined;
       }
       // /new removed the session while the turn ran: do not save it again.
       if (this.live.get(key) === l) this.o.store.save(key, l.session);
       this.log(`${key} turn ${r.status} · ${r.steps} steps · $${r.costUsd.toFixed(4)}`);
-      await this.reply(e, replyText(r));
+      await this.reply(e, replyText(r), true);
       if (r.status === "done") this.o.afterTurn?.(l.session, text, r);
     }
   }
 
-  private async reply(e: InboundEvent, text: string) {
+  /** markdown: the text is the model's answer. Command replies are plain text. */
+  private async reply(e: InboundEvent, text: string, markdown = false) {
     const adapter = this.adapters.get(e.channel);
     if (!adapter) return this.log(`no adapter for channel ${e.channel}`);
     try {
-      await adapter.send(e.conversationId, { text });
+      await adapter.send(e.conversationId, markdown ? { text, markdown } : { text });
     } catch (err) {
       this.log(`send to ${sessionKey(e)} failed: ${message(err)}`);
     }
+  }
+
+  /** "typing" while a turn runs. The status ends after about 5 s, so it is sent again. Returns the stop function. */
+  private typing(e: InboundEvent): () => void {
+    const adapter = this.adapters.get(e.channel);
+    if (!adapter?.typing) return () => {};
+    const send = () => void adapter.typing!(e.conversationId).catch(() => {});
+    send();
+    const timer = setInterval(send, this.o.typingMs ?? TYPING_MS);
+    return () => clearInterval(timer);
   }
 }
 
