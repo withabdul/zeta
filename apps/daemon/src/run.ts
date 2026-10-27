@@ -1,5 +1,8 @@
 import { loadConfig, loadKeys } from "@zeta/config";
 import { Daemon } from "./daemon";
+import { SUPERVISED_ENV } from "./supervise";
+
+export { runSupervisor } from "./supervise";
 
 const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
 
@@ -17,7 +20,8 @@ export async function runDaemon() {
 
   try {
     // systemd sets INVOCATION_ID for each service run: then an exit makes it start the daemon again (Restart=always).
-    const supervised = Boolean(process.env.INVOCATION_ID);
+    // `zeta daemon --supervise` sets SUPERVISED_ENV and does the same.
+    const supervised = Boolean(process.env.INVOCATION_ID || process.env[SUPERVISED_ENV]);
     daemon = new Daemon({
       config: loadConfig(),
       keys: loadKeys(),

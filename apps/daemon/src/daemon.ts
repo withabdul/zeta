@@ -41,7 +41,7 @@ export interface DaemonOptions {
   configPath?: string;
   /** Telegram polling stopped and does not come back: the daemon cannot get messages. */
   onFatal?: (error: unknown) => void;
-  /** Stops the daemon so that its supervisor (systemd) starts it again. Undefined = no supervisor: /restart is off. */
+  /** Stops the daemon so that its supervisor (systemd or `zeta daemon --supervise`) starts it again. Undefined = no supervisor: /restart is off. */
   restart?: () => void;
   /** Where /restart notes the chat for the "back" message. Undefined = ~/.zeta/restart.json. */
   restartNotePath?: string;
@@ -303,11 +303,11 @@ export function ownerCommands(jobs: JobStore, memory: MemoryStore, restart?: (e:
   return [
     {
       name: "/restart",
-      help: "restart the daemon (needs the systemd service: zeta service install)",
+      help: "restart the daemon (needs the service: zeta service install)",
       run: () =>
         restart
           ? "Restarting. Turns that run now stop. I send a message when I am back."
-          : "Zeta does not run as a service, so nothing would start it again. On Linux, install the service with `zeta service install`.",
+          : "Zeta does not run as a service, so nothing would start it again. Install the service with `zeta service install` (Linux or Windows).",
       afterReply: (e) => restart?.(e),
     },
     {
