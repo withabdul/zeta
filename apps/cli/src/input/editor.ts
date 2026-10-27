@@ -21,6 +21,8 @@ export interface EditorState {
   history: string[];
   /** Index into history while the owner browses it; history.length = the new line. */
   hist: number;
+  /** Between the bracketed paste markers. "cr": the last pasted key was CR, so an LF after it is the same new line. */
+  paste?: "text" | "cr";
 }
 
 export type Done = { kind: "submit"; line: string } | { kind: "eof" };
@@ -41,6 +43,50 @@ export function wordStart(buffer: string, cursor: number): number {
   return buffer.slice(0, cursor).search(/\S*\s*$/);
 }
 
+/**
+ * A new line without a send: Ctrl+J (LF), Alt+Enter (ESC CR), and Shift+Enter when the terminal sends it as CSI u.
+ * Other terminals send Shift+Enter as a plain Enter.
+ */
+export const newLineKey = (key: Key) => key.name === "enter" || (key.name === "return" && key.meta === true) || key.sequence === "\x1b[13;2u";
+
+/** Start and end of the line that holds the cursor. */
+export function lineAt(buffer: string, cursor: number): { start: number; end: number } {
+  const start = buffer.lastIndexOf("\n", cursor - 1) + 1;
+  const end = buffer.indexOf("\n", cursor);
+  return { start, end: end === -1 ? buffer.length : end };
+}
+
+/** The cursor one line up or down, in the same column when the line is long enough. Undefined at the first or last line. */
+export function lineMove(buffer: string, cursor: number, step: -1 | 1): number | undefined {
+  const here = lineAt(buffer, cursor);
+  const column = cursor - here.start;
+  if (step === -1) {
+    if (here.start === 0) return undefined;
+    const up = lineAt(buffer, here.start - 1);
+    return up.start + Math.min(column, up.end - up.start);
+  }
+  if (here.end === buffer.length) return undefined;
+  const down = lineAt(buffer, here.end + 1);
+  return down.start + Math.min(column, down.end - down.start);
+}
+
+/** A key between the paste markers: all text goes in, also new lines and tabs; nothing sends. */
+function pasted(s: EditorState, str: string | undefined, key: Key): EditorState {
+  const insert = (text: string, paste: EditorState["paste"] = "text") => ({
+    ...s,
+    buffer: s.buffer.slice(0, s.cursor) + text + s.buffer.slice(s.cursor),
+    cursor: s.cursor + text.length,
+    paste,
+  });
+  // CR LF is one new line.
+  if (key.name === "return") return insert("\n", "cr");
+  if (key.name === "enter") return s.paste === "cr" ? { ...s, paste: "text" } : insert("\n");
+  // The input draws a tab as one column; spaces keep the cursor in the correct place.
+  if (key.name === "tab") return insert("  ");
+  if (str && !/[\x00-\x1f\x7f]/.test(str)) return insert(str);
+  return { ...s, paste: "text" };
+}
+
 function edited(s: EditorState, buffer: string, cursor: number, suggest?: Suggest): EditorState {
   return { ...s, buffer, cursor, list: suggest?.(buffer, cursor), sel: 0 };
 }
@@ -55,6 +101,13 @@ function accept(s: EditorState, suggest?: Suggest): EditorState {
 export function reduce(s: EditorState, str: string | undefined, key: Key, suggest?: Suggest): { state: EditorState; done?: Done } {
   const { buffer, cursor } = s;
   const open = s.list !== undefined && s.list.items.length > 0;
+
+  // Hints wait for the end of the paste: they read the disk, and a paste comes one key at a time.
+  if (key.name === "paste-start") return { state: { ...s, list: undefined, paste: "text" } };
+  if (key.name === "paste-end") return { state: { ...edited(s, buffer, cursor, suggest), paste: undefined } };
+  if (s.paste) return { state: pasted(s, str, key) };
+
+  if (newLineKey(key)) return { state: edited(s, `${buffer.slice(0, cursor)}\n${buffer.slice(cursor)}`, cursor + 1, suggest) };
 
   if (key.ctrl && key.name === "c") {
     return buffer ? { state: edited(s, "", 0) } : { state: s, done: { kind: "eof" } };
@@ -93,6 +146,9 @@ export function reduce(s: EditorState, str: string | undefined, key: Key, sugges
         const n = s.list!.items.length;
         return { state: { ...s, sel: (s.sel + step + n) % n } };
       }
+      // In a text with more than one line, history comes only from the first or the last line.
+      const moved = lineMove(buffer, cursor, step);
+      if (moved !== undefined) return { state: edited(s, buffer, moved, suggest) };
       const hist = Math.min(s.history.length, Math.max(0, s.hist + step));
       if (hist === s.hist) return { state: s };
       const line = s.history[hist] ?? "";
@@ -103,9 +159,9 @@ export function reduce(s: EditorState, str: string | undefined, key: Key, sugges
     case "right":
       return { state: edited(s, buffer, Math.min(buffer.length, cursor + 1), suggest) };
     case "home":
-      return { state: edited(s, buffer, 0, suggest) };
+      return { state: edited(s, buffer, lineAt(buffer, cursor).start, suggest) };
     case "end":
-      return { state: edited(s, buffer, buffer.length, suggest) };
+      return { state: edited(s, buffer, lineAt(buffer, cursor).end, suggest) };
     case "backspace":
       if (cursor === 0) return { state: s };
       if (wordBackspace(key)) {
@@ -118,9 +174,11 @@ export function reduce(s: EditorState, str: string | undefined, key: Key, sugges
   }
 
   if (key.ctrl) {
-    if (key.name === "a") return { state: edited(s, buffer, 0, suggest) };
-    if (key.name === "e") return { state: edited(s, buffer, buffer.length, suggest) };
-    if (key.name === "u") return { state: edited(s, buffer.slice(cursor), 0, suggest) };
+    // Line start and line end, as Home and End.
+    const line = lineAt(buffer, cursor);
+    if (key.name === "a") return { state: edited(s, buffer, line.start, suggest) };
+    if (key.name === "e") return { state: edited(s, buffer, line.end, suggest) };
+    if (key.name === "u") return { state: edited(s, buffer.slice(0, line.start) + buffer.slice(cursor), line.start, suggest) };
     if (key.name === "w") {
       const start = wordStart(buffer, cursor);
       return { state: edited(s, buffer.slice(0, start) + buffer.slice(cursor), start, suggest) };
@@ -166,41 +224,77 @@ export function safeKeys<A extends unknown[]>(fn: (...args: A) => void): (...arg
   };
 }
 
+/** Bracketed paste: the terminal puts markers around a paste, so a new line in it does not send. */
+const PASTE_ON = `${ESC}?2004h`;
+const PASTE_OFF = `${ESC}?2004l`;
+
 /**
  * Once raw mode is on, it stays on until Zeta stops. On Windows, a key that comes while raw mode is off
  * starts a line read, and that read waits for Enter also after raw mode is on again: no key comes before it.
+ * Bracketed paste stays on for the same time.
  */
 function keypressEvents() {
   if (keypressReady) return;
   emitKeypressEvents(process.stdin);
-  process.on("exit", () => process.stdin.isTTY && process.stdin.setRawMode(false));
+  const tty = process.stdout.isTTY;
+  if (tty) process.stdout.write(PASTE_ON);
+  process.on("exit", () => {
+    if (tty) process.stdout.write(PASTE_OFF);
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+  });
   keypressReady = true;
+}
+
+/**
+ * Screen rows of the input. Each line starts after the prompt or an indent of the same width. A line of n columns
+ * takes floor(n / cols) + 1 rows: a line that fills its last row exactly gets an empty row for the cursor.
+ */
+export function inputLayout(promptWidth: number, buffer: string, cursor: number, cols: number) {
+  const lines = buffer.split("\n");
+  let row = 0;
+  let offset = 0;
+  let cursorRow = 0;
+  let cursorCol = 0;
+  for (const line of lines) {
+    if (cursor >= offset && cursor <= offset + line.length) {
+      const at = promptWidth + cursor - offset;
+      cursorRow = row + Math.floor(at / cols);
+      cursorCol = at % cols;
+    }
+    row += Math.floor((promptWidth + line.length) / cols) + 1;
+    offset += line.length + 1;
+  }
+  return { lines, rows: row, cursorRow, cursorCol };
 }
 
 /** Draws rows above the input, the prompt, the buffer and rows under them, over what it drew before. */
 function inputScreen(prompt: string) {
   const out = process.stdout;
   const promptWidth = stripAnsi(prompt).length;
+  const indent = " ".repeat(promptWidth);
   /** Rows from the first drawn row to the cursor. */
   let cursorRow = 0;
   const home = () => `${ESC}?25l\r${cursorRow > 0 ? `${ESC}${cursorRow}A` : ""}${ESC}J`;
 
   return {
-    /** final: no rows under the input, cursor at the end of the line. Rows above must fit on one screen row each. */
+    /** final: no rows under the input, cursor at the end of the text. Rows above must fit on one screen row each. */
     draw(state: EditorState, below: (cols: number) => string[], final = false, above: string[] = []) {
       const cols = out.columns || 80;
-      const lines = final ? [] : below(cols);
+      const rows = final ? [] : below(cols);
+      const layout = inputLayout(promptWidth, state.buffer, final ? state.buffer.length : state.cursor, cols);
       let w = home();
       for (const l of above) w += `${l}\n`;
-      w += `${prompt}${state.buffer}`;
-      const endRow = Math.floor((promptWidth + state.buffer.length) / cols);
-      for (const l of lines) w += `\n${l}`;
-      const target = promptWidth + (final ? state.buffer.length : state.cursor);
-      const targetRow = Math.floor(target / cols);
-      const up = endRow + lines.length - targetRow;
+      layout.lines.forEach((line, i) => {
+        w += `${i === 0 ? prompt : `\n${indent}`}${line}`;
+        // A full last row leaves the cursor in the last column; CR LF puts it on the empty row of the layout.
+        const width = promptWidth + line.length;
+        if (width > 0 && width % cols === 0) w += "\r\n";
+      });
+      for (const l of rows) w += `\n${l}`;
+      const up = layout.rows - 1 + rows.length - layout.cursorRow;
       if (up > 0) w += `${ESC}${up}A`;
-      w += `${ESC}${(target % cols) + 1}G${ESC}?25h`;
-      cursorRow = above.length + targetRow;
+      w += `${ESC}${layout.cursorCol + 1}G${ESC}?25h`;
+      cursorRow = above.length + layout.cursorRow;
       out.write(w);
     },
     /** Removes what it drew. The cursor stays at the start of that row. */
@@ -254,7 +348,7 @@ export function readLine(
     };
 
     const onKey = safeKeys((str: string | undefined, key: Key | undefined) => {
-      if (key?.ctrl && key.name === "o" && opts.onCtrlO) {
+      if (key?.ctrl && key.name === "o" && opts.onCtrlO && !state.paste) {
         stdin.off("keypress", onKey);
         void opts.onCtrlO().then(() => {
           stdin.setRawMode(true);
@@ -267,7 +361,8 @@ export function readLine(
       const r = reduce(state, str, key ?? { sequence: str }, opts.suggest);
       state = r.state;
       if (r.done) return finish(r.done.kind === "submit" ? r.done.line : null);
-      render();
+      // One draw at the end of a paste, not one per key.
+      if (!state.paste) render();
     });
 
     stdin.setRawMode(true);
@@ -339,7 +434,8 @@ export function liveInput(
 
   const onKeypress = safeKeys((str: string | undefined, key: Key | undefined) => {
     const k = key ?? { sequence: str };
-    if (opts.onKey?.(k)) return;
+    // Keys in a paste are text only.
+    if (!state.paste && opts.onKey?.(k)) return;
     const r = reduce(state, str, k, opts.suggest);
     state = r.state;
     if (r.done?.kind === "eof") return opts.onEof();
@@ -350,7 +446,7 @@ export function liveInput(
       // onSubmit can add the line to history.
       state = initialState(opts.history);
     }
-    render();
+    if (!state.paste) render();
   });
   const listen = () => {
     stdin.setRawMode(true);

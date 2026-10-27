@@ -30,7 +30,7 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 | `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone and the memory writer in `~/.zeta/config.json` (a change needs approval) | 02 |
 | `packages/runner` | Video frames with ffmpeg (`extractFrames`). Shell runner: not yet (no sandbox in v1) | 05, 06 |
 | `packages/evals` | Placeholder | 08 |
-| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png` and `@clip.mp4` attach an image or a video), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word | 02, 04, 05, 06 |
+| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png` and `@clip.mp4` attach an image or a video), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
 | `apps/daemon` | Telegram daemon: owner chats in assistant mode with memory; allowed senders in chat mode without file, shell or memory tools. Scheduler: jobs run in background sessions, results go to the owner's chat; owner commands `/jobs`, `/mute`, `/unmute`. Starts with `zeta daemon` | 01, 06 |
 
 ## Commands
@@ -54,6 +54,20 @@ zeta daemon               # Telegram daemon
 ```
 
 The link points to the source, so changes are live. Remove with `bun unlink` in `apps/cli`.
+
+### Multiline input
+
+Enter sends the message. These keys add a new line:
+
+- Ctrl+J: in all terminals.
+- Alt+Enter: in most terminals. Windows Terminal uses Alt+Enter for full screen; use Ctrl+J there.
+- Shift+Enter: only when the terminal sends it as `ESC [13;2u`. Most terminals send it as a plain Enter. In Windows Terminal, add this to `actions` in `settings.json`:
+
+  ```json
+  { "command": { "action": "sendInput", "input": "\u001b[13;2u" }, "keys": "shift+enter" }
+  ```
+
+A paste with new lines stays in the input and sends nothing: the terminal must support bracketed paste (Windows Terminal, most Linux and macOS terminals). Up and Down move between the lines; at the first or the last line, they go through the history. Home, End, Ctrl+A, Ctrl+E and Ctrl+U work on the line of the cursor.
 
 ### Setup
 
