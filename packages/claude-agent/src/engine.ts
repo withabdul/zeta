@@ -17,12 +17,16 @@ import {
   type ContextBlock,
   type Engine,
   type Limits,
+  type Media,
+  type MediaSupport,
   type OutputStore,
   type PolicyEngine,
   type Session,
   type ToolRegistry,
   type TurnResult,
+  type UserInput,
 } from "@zeta/core";
+import { readFile } from "node:fs/promises";
 import { DEFAULT_BUILTIN_TOOLS } from "./builtin";
 import { MCP_SERVER, zetaMcpServer } from "./mcp";
 import { policyBridge } from "./policy-bridge";
@@ -88,8 +92,30 @@ export interface EngineInfo {
 const COMPLETE_MAX_TURNS = 3;
 const COMPLETE_MAX_USD = 0.1;
 
+/**
+ * The prompt of a turn. Text only: a string, as before. With images: one streaming-input message
+ * with base64 image blocks (the SDK takes images only in streaming input).
+ */
+export async function turnPrompt(text: string, media: Media[] = []): Promise<string | AsyncIterable<SDKUserMessage>> {
+  const images = media.filter((m) => m.kind === "image");
+  if (!images.length) return text;
+  const blocks = await Promise.all(
+    images.map(async (m) => ({ type: "image" as const, source: { type: "base64" as const, media_type: m.mime, data: await readFile(m.path, "base64") } })),
+  );
+  const message = {
+    type: "user",
+    message: { role: "user", content: [{ type: "text", text }, ...blocks] },
+    parent_tool_use_id: null,
+  } as SDKUserMessage;
+  return (async function* () {
+    yield message;
+  })();
+}
+
 export class AgentSdkEngine implements Engine, Completer {
   readonly name = "claude-agent-sdk";
+  /** Claude reads images (PNG, JPEG, GIF, WebP), not video. */
+  readonly accepts: MediaSupport = { image: true, video: false };
   /** The model for the next turn. Undefined = the SDK default. */
   model: string | undefined;
   /** The effort for the next turn. Undefined = the model default. */
@@ -179,10 +205,11 @@ export class AgentSdkEngine implements Engine, Completer {
     return { data: result.structured_output, costUsd: result.total_cost_usd };
   }
 
-  async runTurn(s: Session, userText: string, signal?: AbortSignal): Promise<TurnResult> {
+  async runTurn(s: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult> {
+    const userText = input.text;
     const limits = this.o.limits ?? limitsFor(s.mode);
     const bridge = policyBridge(this.o, s);
-    s.history.push({ role: "user", content: userText });
+    s.history.push(input.media?.length ? { role: "user", content: userText, media: input.media } : { role: "user", content: userText });
     const stopped = (): TurnResult => ({ status: "stopped", text: "", steps: 0, costUsd: 0, reason: "stopped by the owner" });
     if (signal?.aborted) return stopped();
     const abort = new AbortController();
@@ -214,7 +241,8 @@ export class AgentSdkEngine implements Engine, Completer {
     let final: TurnResult | undefined;
     try {
       // History keeps the owner's text; only the request gets the per-turn context.
-      const prompt = [contextBlock(s, new Date(), this.timeZone), dynamicBlocks(this.o.dynamic?.(s, userText) ?? []), userText].filter(Boolean).join("\n\n");
+      const text = [contextBlock(s, new Date(), this.timeZone), dynamicBlocks(this.o.dynamic?.(s, userText) ?? []), userText].filter(Boolean).join("\n\n");
+      const prompt = await turnPrompt(text, input.media);
       for await (const msg of (this.o.queryFn ?? query)({ prompt, options })) {
         this.o.onMessage?.(msg);
         final = this.handle(s, msg) ?? final;

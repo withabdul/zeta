@@ -1,7 +1,20 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
-import { CONFIG_PATH, GATEWAY_PATH, MEMORY_PATH, ownerTimeZone, SCHEDULER_PATH, savedRole, watchConfig, type CliConfig, type ConfigWatch } from "@zeta/config";
-import { OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, type Mode, type TurnResult } from "@zeta/core";
-import { Approvals, SessionManager, SessionStore, TelegramAdapter, type Command, type InboundEvent } from "@zeta/gateway";
+import {
+  cleanMedia,
+  CONFIG_PATH,
+  GATEWAY_PATH,
+  MEDIA_DIR,
+  mediaDayDir,
+  MEMORY_PATH,
+  ownerTimeZone,
+  SCHEDULER_PATH,
+  savedRole,
+  watchConfig,
+  type CliConfig,
+  type ConfigWatch,
+} from "@zeta/config";
+import { OutputStore, PolicyEngine, prepareInput, Session, systemTimeZone, ToolRegistry, type Mode, type TurnResult } from "@zeta/core";
+import { Approvals, Questions, SessionManager, SessionStore, TelegramAdapter, type Command, type InboundEvent } from "@zeta/gateway";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
 import {
   EVENT_TYPE,
@@ -17,6 +30,7 @@ import {
   type HeartbeatSource,
   type ScheduledRun,
 } from "@zeta/scheduler";
+import { extractFrames } from "@zeta/runner";
 import { globTool, settingsTools } from "@zeta/tools";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -45,6 +59,8 @@ export interface DaemonOptions {
   restart?: () => void;
   /** Where /restart notes the chat for the "back" message. Undefined = ~/.zeta/restart.json. */
   restartNotePath?: string;
+  /** Photos, videos and frames. Undefined = ~/.zeta/media. */
+  mediaDir?: string;
 }
 
 /** A "back" message goes only for a recent /restart, not for an old note. */
@@ -54,6 +70,7 @@ export class Daemon {
   readonly memory: MemoryStore;
   readonly store: SessionStore;
   readonly approvals: Approvals;
+  readonly questions: Questions;
   readonly telegram: TelegramAdapter;
   readonly manager: SessionManager;
   readonly jobs: JobStore;
@@ -78,9 +95,12 @@ export class Daemon {
     this.memory.decay();
     this.store = new SessionStore(o.gatewayPath ?? GATEWAY_PATH);
     this.jobs = new JobStore(o.schedulerPath ?? SCHEDULER_PATH, undefined, timeZone);
-    this.telegram = new TelegramAdapter({ token, owner: tg.owner, allow: tg.allow, groups: tg.groups, log: o.log, onStopped: o.onFatal });
+    const mediaDir = o.mediaDir ?? MEDIA_DIR;
+    this.telegram = new TelegramAdapter({ token, owner: tg.owner, allow: tg.allow, groups: tg.groups, mediaDir, log: o.log, onStopped: o.onFatal });
     // Approvals go to the chat or topic of the session.
     this.approvals = new Approvals((msg, req) => this.telegram.send(ownerChat(tg.owner, req.origin), msg));
+    // Questions (example: frames of a video) go to the sender, in the chat of the message.
+    this.questions = new Questions((conversationId, msg) => this.telegram.send(conversationId, msg));
 
     const { model, effort } = savedRole(o.config, "default");
     const common = {
@@ -114,9 +134,18 @@ export class Daemon {
       adapters: [this.telegram],
       store: this.store,
       approvals: this.approvals,
+      questions: this.questions,
       newSession: (e) => newSession(e, cwd, preferenceMap(this.memory)),
       prefs: () => preferenceMap(this.memory),
-      runTurn: (s, text, signal) => (s.trust === "owner" ? this.owner : this.guest).runTurn(s, text, signal),
+      prepare: async (e, s, input) => {
+        const { input: next, notes } = await prepareInput(input, this.engineFor(s).accepts, {
+          ask: (text) => this.questions.request({ conversationId: e.conversationId, senderId: e.sender.id, text }),
+          frames: (video) => extractFrames(video, mediaDayDir(mediaDir)),
+        });
+        for (const n of notes) o.log(`media: ${n}`);
+        return next;
+      },
+      runTurn: (s, input, signal) => this.engineFor(s).runTurn(s, input, signal),
       afterTurn: (s, ownerText, r) => {
         if (s.trust === "owner") this.writeMemory(s, ownerText, r.text);
       },
@@ -138,7 +167,14 @@ export class Daemon {
     });
   }
 
+  /** Owner sessions use the owner engine; allowed senders the guest engine. */
+  private engineFor(s: Session): AgentSdkEngine {
+    return s.trust === "owner" ? this.owner : this.guest;
+  }
+
   async start() {
+    const old = cleanMedia(this.o.mediaDir ?? MEDIA_DIR);
+    if (old.length) this.o.log(`media: removed ${old.length} old day folders`);
     await this.telegram.start(this.manager.handle);
     const tg = this.config.telegram!;
     this.o.log(`telegram: polling · owner ${tg.owner} · ${tg.allow?.length ?? 0} allowed senders · ${tg.groups?.length ?? 0} groups`);
@@ -181,6 +217,7 @@ export class Daemon {
     await this.scheduler.stop();
     this.manager.stopAll();
     this.approvals.denyAll();
+    this.questions.denyAll();
     await this.telegram.stop();
     await this.memoryRuns;
     this.store.close();
@@ -253,7 +290,7 @@ export class Daemon {
     if (run.guarded) s.guarded = true;
     s.origin = run.origin;
     try {
-      return await this.owner.runTurn(s, run.text, signal);
+      return await this.owner.runTurn(s, { text: run.text }, signal);
     } finally {
       if (!run.once) this.store.save(run.key, s);
     }

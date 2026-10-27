@@ -14,7 +14,7 @@ export class ModelState {
   models: ProviderModel[] = [];
   /** Saved effort per model (config.efforts); a model without an entry runs at its default. */
   readonly efforts: Record<string, Effort>;
-  /** Models of smol and vision. A missing role uses the default model. */
+  /** Model of smol. A missing role uses the default model. */
   readonly roles: Partial<Record<OtherRole, RoleModel>>;
   private readonly engine: AgentSdkEngine;
   private hintsLoading: Promise<unknown> | undefined;

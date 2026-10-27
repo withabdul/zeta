@@ -1,13 +1,17 @@
+import { mediaKind, mimeOfPath, type Media } from "@zeta/core";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 
 // "@path" in a prompt attaches the file content, after a policy check (05).
+// An image or a video becomes media of the turn; the engine decides what the model gets.
 
-export const ATTACH_LIMITS = { maxLines: 500, maxChars: 100_000 };
+export const ATTACH_LIMITS = { maxLines: 500, maxChars: 100_000, maxMediaBytes: 20 * 1024 * 1024 };
 
 export interface AttachResult {
   prompt: string;
+  /** Images and videos of the prompt. */
+  media: Media[];
   /** One line per mention that Zeta attached or did not attach. */
   notes: string[];
 }
@@ -33,6 +37,7 @@ function cut(text: string): { body: string; note?: string } {
 
 export async function attachMentions(text: string, cwd: string, check: ReadCheck): Promise<AttachResult> {
   const blocks: string[] = [];
+  const media: Media[] = [];
   const notes: string[] = [];
 
   for (const mention of mentions(text)) {
@@ -50,6 +55,17 @@ export async function attachMentions(text: string, cwd: string, check: ReadCheck
       notes.push(`not attached: ${mention} (${decision.reason ?? "denied"})`);
       continue;
     }
+    const mime = mimeOfPath(path);
+    const kind = mime && mediaKind(mime);
+    if (mime && kind) {
+      if (stat.size > ATTACH_LIMITS.maxMediaBytes) {
+        notes.push(`not attached: ${mention} (${kind} is larger than 20 MB)`);
+        continue;
+      }
+      media.push({ kind, path, mime, name: basename(path) });
+      notes.push(`attached ${kind}: ${mention}`);
+      continue;
+    }
     const raw = readFileSync(path);
     if (raw.subarray(0, 8000).includes(0)) {
       notes.push(`not attached: ${mention} (binary file)`);
@@ -60,5 +76,5 @@ export async function attachMentions(text: string, cwd: string, check: ReadCheck
     notes.push(`attached: ${mention}${note ? ` (${note})` : ""}`);
   }
 
-  return { prompt: blocks.length ? `${text}\n\n${blocks.join("\n\n")}` : text, notes };
+  return { prompt: blocks.length ? `${text}\n\n${blocks.join("\n\n")}` : text, media, notes };
 }

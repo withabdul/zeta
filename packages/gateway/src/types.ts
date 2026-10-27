@@ -1,31 +1,28 @@
-import type { Trust } from "@zeta/core";
+import type { Media, Trust } from "@zeta/core";
 
 // One event type for all channels (06). The adapter converts channel messages to it and back.
 
-export interface Attachment {
-  name: string;
-  mime: string;
-  path: string;
-}
-
 export interface InboundEvent {
   id: string;
-  kind: "message" | "command" | "heartbeat" | "cron" | "trigger" | "approval";
+  kind: "message" | "command" | "heartbeat" | "cron" | "trigger" | "approval" | "answer";
   /** "cli" | "telegram" | ... */
   channel: string;
   sender: { id: string; trust: Trust };
   /** Channel chat or thread. */
   conversationId: string;
   text?: string;
-  attachments?: Attachment[];
+  /** Images and videos of the message, saved to disk by the adapter. */
+  attachments?: Media[];
   /** kind "approval": the owner's answer to an approval request. */
   approval?: { id: string; ok: boolean };
+  /** kind "answer": the sender's answer to a yes/no question (Questions). */
+  answer?: { id: string; ok: boolean };
   at: string;
 }
 
 export interface Button {
   label: string;
-  /** Sent back in an InboundEvent of kind "approval". */
+  /** Sent back in an InboundEvent of kind "approval" or "answer". */
   data: string;
 }
 

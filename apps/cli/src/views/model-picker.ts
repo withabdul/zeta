@@ -442,7 +442,7 @@ function footer(s: PickerState): string {
   return "↑/↓ model · ←/→ effort · Enter select · Tab provider · r role · k key · Esc cancel";
 }
 
-/** "Role  [default]  smol  vision   the main agent · now: anthropic / opus" */
+/** "Role  [default]  smol   the main agent · now: anthropic / opus" */
 function roleCell(s: PickerState): Cell {
   const parts: Seg[] = [{ t: "Role ", s: "muted" }];
   for (const r of ROLES) parts.push(r === s.role ? { t: ` ${r} `, s: "bar" } : { t: ` ${r} `, s: "muted" });

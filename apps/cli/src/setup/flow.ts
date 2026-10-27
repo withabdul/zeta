@@ -36,7 +36,7 @@ export type SetupSection = (typeof SECTIONS)[number];
 export const SECTION_INFO: Record<SetupSection, string> = {
   provider: "sign-in: API key or login",
   model: "default model and its effort",
-  roles: "models of the smol and vision roles",
+  roles: "model of the smol role",
   memory: "memory writer on or off",
   steer: "steer or queue while the agent works",
   gateway: "Telegram channel of the daemon",
@@ -163,7 +163,7 @@ async function stepRoles(d: SetupDeps, models: ProviderModel[], out: string[]) {
     d.ask.say("No model list without a sign-in, so the roles stay as they are. Run `zeta setup provider` first.", "warn");
     return;
   }
-  for (const role of ["smol", "vision"] as const) {
+  for (const role of ["smol"] as const) {
     const own = d.config.roles?.[role];
     const pick = await chooseModel(d, models, `${role} model (${ROLE_INFO[role]})`, own?.model, true);
     if (pick) {

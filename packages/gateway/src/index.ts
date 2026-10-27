@@ -2,6 +2,7 @@
 export * from "./types";
 export * from "./split";
 export * from "./approvals";
+export * from "./questions";
 export * from "./store";
 export * from "./manager";
 export * from "./telegram";

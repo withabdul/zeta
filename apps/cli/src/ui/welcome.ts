@@ -45,7 +45,7 @@ export function welcomeLines(o: WelcomeInfo): string[] {
     }),
     b(`╰${"─".repeat(width - 2)}╯`),
     `  ${paint("/model".padEnd(8), "accent")}${paint("select a model", "muted")}`,
-    `  ${paint("/".padEnd(8), "accent")}${paint("commands   ", "muted")}${paint("@", "accent")}${paint("  attach a file", "muted")}`,
+    `  ${paint("/".padEnd(8), "accent")}${paint("commands   ", "muted")}${paint("@", "accent")}${paint("  attach a file, image or video", "muted")}`,
     "",
   ];
 }

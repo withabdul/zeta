@@ -13,6 +13,7 @@
     "@zeta/core": "workspace:*",
     "@zeta/gateway": "workspace:*",
     "@zeta/memory": "workspace:*",
+    "@zeta/runner": "workspace:*",
     "@zeta/scheduler": "workspace:*",
     "@zeta/tools": "workspace:*"
   }

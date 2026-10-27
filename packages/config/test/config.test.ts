@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_DEBOUNCE_MS, loadConfig, ownerTimeZone, readConfig, watchConfig } from "../src";
+import { cleanMedia, CONFIG_DEBOUNCE_MS, loadConfig, mediaDayDir, ownerTimeZone, readConfig, savedRole, watchConfig } from "../src";
 
 const dir = mkdtempSync(join(tmpdir(), "zeta-config-"));
 const file = (name: string, text: string) => {
@@ -10,6 +10,31 @@ const file = (name: string, text: string) => {
   writeFileSync(p, text);
   return p;
 };
+
+describe("media folders", () => {
+  test("cleanMedia removes day folders older than the limit, nothing else", () => {
+    const media = join(dir, "media");
+    for (const name of ["2026-10-10", "2026-10-20", "2026-10-27", "notes"]) mkdirSync(join(media, name), { recursive: true });
+    const now = new Date("2026-10-27T12:00:00Z");
+    expect(cleanMedia(media, 7, now)).toEqual(["2026-10-10"]);
+    expect(existsSync(join(media, "2026-10-10"))).toBe(false);
+    expect(existsSync(join(media, "2026-10-20"))).toBe(true);
+    expect(existsSync(join(media, "notes"))).toBe(true);
+    expect(mediaDayDir(media, now)).toBe(join(media, "2026-10-27"));
+  });
+
+  test("cleanMedia with no folder does nothing", () => {
+    expect(cleanMedia(join(dir, "none"))).toEqual([]);
+  });
+});
+
+describe("savedRole", () => {
+  test("an old vision role in the file has no effect", () => {
+    const config = { provider: "anthropic", model: "opus", roles: { smol: { provider: "anthropic", model: "haiku" }, vision: { provider: "x", model: "y" } } } as never;
+    expect(savedRole(config, "default").model).toBe("opus");
+    expect(savedRole(config, "smol").model).toBe("haiku");
+  });
+});
 
 describe("readConfig", () => {
   test("a missing file is {}", () => {

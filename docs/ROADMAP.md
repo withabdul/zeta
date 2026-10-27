@@ -11,6 +11,13 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
 - `packages/memory`: steps 1 and 2 of item 1 below.
 - `apps/cli`: REPL, `/model`, `/effort`, `@file` hints, markdown render, transcript (Ctrl+O), steer and queue while the agent works, global `zeta` command.
 - `zeta daemon` (Telegram daemon), `zeta setup [--full | --minimal | <section>...]` (sections: provider, model, roles, memory, steer, gateway, scheduler) and a first-launch offer: provider and key, default model, memory writer; Full adds model roles, steer, Telegram and the scheduler. Alt+Backspace and Ctrl+Backspace delete a word in the input.
+- Photos and videos (owner decision 2026-10-27, Telegram and CLI; details in 02 "Media input" and 06 "Photos and videos"):
+  - Provider-neutral input: `UserInput` (text + `Media`), `Engine.accepts`, `prepareInput` in core. `AgentSdkEngine` sends images as base64 blocks in streaming input.
+  - Telegram: photos, videos, video notes, captions, albums; owner and allowed senders. Max 20 MB per file (Bot API). Files in `~/.zeta/media/<date>/`, removed after 7 days.
+  - Video: the model cannot read it, so Zeta asks the sender first (buttons in Telegram, `[y/N]` in the CLI). Only after yes: up to 8 frames with ffmpeg (`@zeta/runner`). No audio.
+  - CLI: `@photo.png` / `@clip.mp4` attach media after the policy check.
+  - The reply after a turn with images says to send `/new`: the engine session keeps the images, and they cost tokens with each next message.
+  - The `vision` role is removed.
 
 ## Next
 
@@ -18,7 +25,7 @@ Items that need paid API usage are marked **($)**.
 
 Priority now (owner decision 2026-10-27). These go before the other open steps; the items below keep their full lists:
 
-1. **Files and images** (item 2): the owner sends a file or an image in Telegram, and Zeta reads it. Images use the `vision` role (item 1).
+1. ~~Files and images~~: photos and videos are done (see Done). Documents are in item 2.
 2. **Multiline input in the REPL** (item 3): the owner writes a message with more than one line in the CLI.
 3. Then the other open steps, in the order of the items below.
 
@@ -32,7 +39,7 @@ Step 1 (done):
 - `/memory` CLI command to list, set, forget and show history.
 
 Step 2 (done):
-- Model roles `default`, `smol`, `vision`, set in the `/model` picker (`r` changes the role).
+- Model roles `default`, `smol` (and `vision`, removed later with photo and video input), set in the `/model` picker (`r` changes the role).
 - One-shot structured model call (`AgentSdkEngine.complete`).
 - Memory writer with the smol model, off by default (`/memory auto on`). Episodes. Suggestions for changed values (`/memory review`, `accept`, `reject`).
 - Read path: profile + targeted facts and episodes by words of the owner message.
@@ -43,7 +50,6 @@ Next steps:
 - Deep read tier (needs subagents, 07).
 - Episode merge into monthly summaries (needs a model call).
 - Preference binding in tool defaults (needs tools with preference arguments, from the gateway).
-- Use of the vision role (needs image input; with priority 1).
 
 ### 2. Gateway and Telegram — `packages/gateway`, `packages/scheduler`, `apps/daemon` (06, D10)
 
@@ -80,7 +86,10 @@ Next steps:
 - More heartbeat sources and triggers (webhook, file change, calendar, email).
 - Background tasks and `/tasks` (needs subagents, 07).
 - Idle session compaction. History of the Zeta engine in SQLite (the Agent SDK keeps its own history now).
-- Files and images (priority 1).
+- Documents in Telegram and the CLI: PDF, text and code files (photos and videos are done).
+- Voice messages and the audio of videos (needs speech-to-text).
+- Video for engines whose model reads video (`accepts.video`): send the file, no frames.
+- Files larger than 20 MB: a local Bot API server (up to 2 GB). The owner runs `telegram-bot-api` with an `api_id` / `api_hash`; Zeta gets a config value for its URL.
 - Stream the reply while the model writes it (`sendRichMessageDraft`, private chats only). Needs partial text from the engine.
 - CLI as a client of the daemon.
 - `packages/runner`: shell runner with a clean environment, timeout and output limit. Needed for item 4, where Zeta runs shell commands itself.
@@ -90,6 +99,21 @@ Next steps:
 - Multiline input in the REPL (priority 2).
 - More tools in `packages/tools`.
 - Fixes found in daily use.
+- Code health: DRY, YAGNI, file size (owner request 2026-10-27). Candidates found on 2026-10-27; check each again before the change. No change in behavior; the tests must stay green.
+  - DRY:
+    - The error text `e instanceof Error ? e.message : String(e)` is in 31 places in 16 files. One helper in core.
+    - `Approvals` and `Questions` (gateway) have the same pending, timeout and settle logic. One base for both.
+    - `const ESC = "\x1b["` is in 4 CLI files (`editor`, `prompter`, `model-picker`, `transcript`). Move it to `ui/term.ts`, with the other cursor and screen sequences.
+    - The user message with media goes into history the same way in `loop.ts` and in `AgentSdkEngine`. One helper in core.
+  - YAGNI: look for options, test seams and exports that nothing uses, and remove them. Example: `InboundEvent.kind` has `heartbeat`, `cron` and `trigger`, but no code makes these events (the scheduler calls the engine directly). `trigger` is in the design of background tasks (06): keep it or add it again with that work.
+  - Split large files, each part one job:
+    - `packages/gateway/src/telegram.ts` (458 lines): text and group rules, media download and albums, sending, polling.
+    - `apps/cli/src/views/model-picker.ts` (588 lines): state and keys (reducer), rendering (cells, lines), terminal open.
+    - `apps/cli/src/input/editor.ts` (396 lines): the pure editor reducer, and the terminal part (`readLine`, `liveInput`).
+    - `apps/daemon/src/daemon.ts` (402 lines): the `Daemon` class, and the owner commands, heartbeat source and config change helpers.
+    - `apps/cli/src/service.ts` (282 lines): systemd (Linux) and the Run key (Windows) in two files.
+    - `packages/scheduler/src/scheduler.ts` (328 lines): the notice and digest text functions in their own file.
+  - Keep as they are: `packages/memory/src/store.ts` (411 lines) is one SQLite store with one job; a split gives no gain.
 
 ### 4. Second engine — Zeta loop over the Messages API (02, D11) **($)**
 

@@ -14,6 +14,7 @@
     "@zeta/core": "workspace:*",
     "@zeta/daemon": "workspace:*",
     "@zeta/memory": "workspace:*",
+    "@zeta/runner": "workspace:*",
     "@zeta/tools": "workspace:*"
   }
 }

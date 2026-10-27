@@ -4,7 +4,7 @@ import type { PolicyEngine } from "./policy/engine";
 import type { Provider } from "./provider";
 import type { Session } from "./session";
 import type { ToolRegistry } from "./tools";
-import type { ContextBlock, Message, ToolCall } from "./types";
+import type { ContextBlock, MediaSupport, Message, ToolCall, UserInput } from "./types";
 import { windowOutput, type OutputStore } from "./window";
 
 export interface ApprovalRequest {
@@ -30,6 +30,8 @@ export interface LoopDeps {
   dynamic?: (s: Session, userText: string) => ContextBlock[];
   limits?: Limits;
   maxOutputTokens?: number;
+  /** The media that the provider sends to the model. Undefined = none. */
+  accepts?: MediaSupport;
 }
 
 export interface TurnResult {
@@ -42,7 +44,8 @@ export interface TurnResult {
 
 type ToolMessage = Extract<Message, { role: "tool" }>;
 
-export async function runTurn(deps: LoopDeps, s: Session, userText: string, signal?: AbortSignal): Promise<TurnResult> {
+export async function runTurn(deps: LoopDeps, s: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult> {
+  const userText = input.text;
   const budget = new Budget(deps.limits ?? limitsFor(s.mode));
   const guard = new LoopGuard();
   const result = (status: TurnResult["status"], text: string, reason?: string): TurnResult => ({
@@ -53,7 +56,7 @@ export async function runTurn(deps: LoopDeps, s: Session, userText: string, sign
     reason,
   });
 
-  s.history.push({ role: "user", content: userText });
+  s.history.push(input.media?.length ? { role: "user", content: userText, media: input.media } : { role: "user", content: userText });
 
   while (true) {
     if (signal?.aborted) return result("stopped", "", "stopped by the owner");

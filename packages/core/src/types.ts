@@ -13,8 +13,30 @@ export interface ToolCall {
   args: unknown;
 }
 
+/** An image or a video from the owner (a channel saved it to disk). */
+export interface Media {
+  kind: "image" | "video";
+  /** Absolute path of the file. */
+  path: string;
+  mime: string;
+  /** File name from the channel, if it has one. */
+  name?: string;
+}
+
+/** One message of the owner: text and media. Each engine converts it to the format of its provider. */
+export interface UserInput {
+  text: string;
+  media?: Media[];
+}
+
+/** The media kinds that the model of an engine can read. */
+export interface MediaSupport {
+  image: boolean;
+  video: boolean;
+}
+
 export type Message =
-  | { role: "user"; content: string }
+  | { role: "user"; content: string; media?: Media[] }
   | { role: "assistant"; content: string; toolCalls: ToolCall[] }
   | { role: "tool"; toolCallId: string; name: string; content: string; isError: boolean };
 

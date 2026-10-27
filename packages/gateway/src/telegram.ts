@@ -1,7 +1,11 @@
-import type { Trust } from "@zeta/core";
+import { extOf, type Media, type Trust } from "@zeta/core";
 import { Bot, GrammyError, InlineKeyboard } from "grammy";
 import type { Message } from "grammy/types";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { parseApproval } from "./approvals";
+import { parseQuestion } from "./questions";
 import { splitText } from "./split";
 import type { ChannelAdapter, InboundEvent, OutboundMessage } from "./types";
 
@@ -23,6 +27,37 @@ export interface TelegramOptions {
   onStopped?: (error: unknown) => void;
   /** Wait before polling again after a conflict. Test seam. */
   conflictRetryMs?: number;
+  /** Folder for photos and videos (a subfolder per day). Undefined = ~/.zeta/media. */
+  mediaDir?: string;
+  /** Downloads a file by its Telegram file ID. Test seam. */
+  download?: (fileId: string) => Promise<Uint8Array>;
+  /** Wait for the other messages of an album. Test seam. */
+  albumMs?: number;
+}
+
+/** Bots can download files up to 20 MB (Bot API getFile). */
+export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+const ALBUM_MS = 1_500;
+
+/** A photo or video in a Telegram message, before the download. */
+export interface TelegramFile {
+  fileId: string;
+  kind: Media["kind"];
+  mime: string;
+  name?: string;
+  /** Bytes. Undefined when Telegram does not tell. */
+  size?: number;
+}
+
+type MediaMessage = Pick<Message, "photo" | "video" | "video_note">;
+
+/** The photo or video of a message. A photo comes in more sizes: the largest is the last. */
+export function fileOf(m: MediaMessage): TelegramFile | undefined {
+  const photo = m.photo?.at(-1);
+  if (photo) return { fileId: photo.file_id, kind: "image", mime: "image/jpeg", size: photo.file_size };
+  if (m.video) return { fileId: m.video.file_id, kind: "video", mime: m.video.mime_type ?? "video/mp4", name: m.video.file_name, size: m.video.file_size };
+  if (m.video_note) return { fileId: m.video_note.file_id, kind: "video", mime: "video/mp4", size: m.video_note.file_size };
+  return undefined;
 }
 
 /** What the adapter reads from a Telegram message. */
@@ -101,11 +136,15 @@ export function textEvent(m: TelegramText, owner: number, allow?: number[], grou
  * Groups: the text without the bot's @username when the message is for the bot, else undefined.
  * For the bot: a mention, a reply to the bot, or a command with no @username or with the bot's.
  */
-export function textForBot(m: Pick<Message, "text" | "entities" | "reply_to_message">, me: { id: number; username: string }): string | undefined {
-  const text = m.text ?? "";
+export function textForBot(
+  m: Pick<Message, "text" | "entities" | "caption" | "caption_entities" | "reply_to_message">,
+  me: { id: number; username: string },
+): string | undefined {
+  // A photo or video has its text in the caption.
+  const text = m.text ?? m.caption ?? "";
   const name = `@${me.username}`.toLowerCase();
   let addressed = false;
-  for (const e of m.entities ?? []) {
+  for (const e of m.entities ?? m.caption_entities ?? []) {
     const part = text.slice(e.offset, e.offset + e.length).toLowerCase();
     if (e.type === "mention" && part === name) addressed = true;
     if (e.type === "bot_command" && e.offset === 0) {
@@ -127,11 +166,15 @@ const topicOf = (m: Pick<Message, "is_topic_message" | "message_thread_id">) => 
 
 export class TelegramAdapter implements ChannelAdapter {
   readonly channel = "telegram";
-  readonly capabilities = { markdown: true, maxLength: MAX_LENGTH, buttons: true, files: false };
+  readonly capabilities = { markdown: true, maxLength: MAX_LENGTH, buttons: true, files: true };
   private readonly bot: Bot;
   private readonly log: (line: string) => void;
   private stopped = false;
   private retry?: ReturnType<typeof setTimeout>;
+  /** Per chat: the events that wait for a download or an album. Later messages of the chat wait for them. */
+  private readonly chains = new Map<number, Promise<void>>();
+  /** Albums that collect their messages, keyed "<chat>:<media group>". */
+  private readonly albums = new Map<string, { messages: Message[]; timer?: ReturnType<typeof setTimeout>; done: () => void }>();
 
   constructor(private readonly o: TelegramOptions) {
     this.bot = o.bot ?? new Bot(o.token);
@@ -142,29 +185,35 @@ export class TelegramAdapter implements ChannelAdapter {
   start(onEvent: (e: InboundEvent) => void): Promise<void> {
     const { bot, o } = this;
     bot.on("message:text", (ctx) => {
-      const m = ctx.message;
-      const group = isGroup(ctx.chat.type);
-      const forBot = group ? textForBot(m, ctx.me) : m.text;
-      const e = textEvent(
-        {
-          messageId: m.message_id,
-          fromId: ctx.from.id,
-          chatId: ctx.chat.id,
-          chatType: ctx.chat.type,
-          text: forBot ?? m.text,
-          date: m.date,
-          threadId: topicOf(m),
-          addressed: forBot !== undefined,
-        },
-        o.owner,
-        o.allow,
-        o.groups,
-      );
-      if (e) onEvent(e);
-      // A message on a listed group that is not for the bot is normal: no log line.
-      else if (!(group && o.groups?.includes(ctx.chat.id) && forBot === undefined)) this.log(`ignored message from user ${ctx.from.id} in ${ctx.chat.type} chat ${ctx.chat.id}`);
+      const e = this.eventFor(ctx.message, ctx.from.id, ctx.me);
+      if (!e) return;
+      // A text after a photo that downloads waits for it.
+      if (this.chains.has(ctx.chat.id)) this.emit(ctx.chat.id, async () => e, onEvent);
+      else onEvent(e);
     });
+    bot.on(["message:photo", "message:video", "message:video_note"], (ctx) => this.media(ctx.message, ctx.me, onEvent));
     bot.on("callback_query:data", async (ctx) => {
+      const question = parseQuestion(ctx.callbackQuery.data);
+      if (question) {
+        // Only the asked sender answers. Another user does not remove the buttons.
+        const trust = telegramTrust(ctx.from.id, o.owner, o.allow);
+        const mine = Boolean(trust) && String(ctx.from.id) === question.senderId;
+        await ctx.answerCallbackQuery({ text: mine ? (question.ok ? "Yes" : "No") : "This question is not for you." });
+        if (!mine) return;
+        await ctx.editMessageReplyMarkup().catch(() => {});
+        const m = ctx.callbackQuery.message;
+        const place = m ? { chatId: m.chat.id, threadId: "is_topic_message" in m ? topicOf(m) : undefined } : { chatId: ctx.from.id };
+        onEvent({
+          id: `telegram:callback:${ctx.callbackQuery.id}`,
+          kind: "answer",
+          channel: this.channel,
+          sender: { id: String(ctx.from.id), trust: trust! },
+          conversationId: telegramConversation(place),
+          answer: { id: question.id, ok: question.ok },
+          at: new Date().toISOString(),
+        });
+        return;
+      }
       const approval = parseApproval(ctx.callbackQuery.data);
       const trust = telegramTrust(ctx.from.id, o.owner, o.allow);
       await ctx.answerCallbackQuery(approval && trust === "owner" ? { text: approval.ok ? "Approved" : "Denied" } : undefined);
@@ -187,6 +236,135 @@ export class TelegramAdapter implements ChannelAdapter {
     bot.catch((err) => this.log(`telegram update ${err.ctx.update.update_id} failed: ${err.error instanceof Error ? err.error.message : String(err.error)}`));
 
     return new Promise((resolve, reject) => this.poll(resolve, reject));
+  }
+
+  /**
+   * The event for the text or caption of a message, or undefined when it must not reach the model.
+   * Logs ignored senders.
+   */
+  private eventFor(m: Message, fromId: number, me: { id: number; username: string }): InboundEvent | undefined {
+    const { o } = this;
+    const group = isGroup(m.chat.type);
+    const text = m.text ?? m.caption ?? "";
+    const forBot = group ? textForBot(m, me) : text;
+    const e = textEvent(
+      {
+        messageId: m.message_id,
+        fromId,
+        chatId: m.chat.id,
+        chatType: m.chat.type,
+        text: forBot ?? text,
+        date: m.date,
+        threadId: topicOf(m),
+        addressed: forBot !== undefined,
+      },
+      o.owner,
+      o.allow,
+      o.groups,
+    );
+    // A message on a listed group that is not for the bot is normal: no log line.
+    if (!e && !(group && o.groups?.includes(m.chat.id) && forBot === undefined)) this.log(`ignored message from user ${fromId} in ${m.chat.type} chat ${m.chat.id}`);
+    return e;
+  }
+
+  /** A photo or video. The messages of an album become one event. */
+  private media(m: Message, me: { id: number; username: string }, onEvent: (e: InboundEvent) => void) {
+    if (!m.media_group_id) return this.emit(m.chat.id, () => this.mediaEvent([m], me), onEvent);
+    const key = `${m.chat.id}:${m.media_group_id}`;
+    let album = this.albums.get(key);
+    if (!album) {
+      let done!: () => void;
+      const ready = new Promise<void>((r) => (done = r));
+      album = { messages: [], done };
+      this.albums.set(key, album);
+      const a = album;
+      this.emit(
+        m.chat.id,
+        async () => {
+          await ready;
+          return this.mediaEvent(a.messages, me);
+        },
+        onEvent,
+      );
+    }
+    album.messages.push(m);
+    // The album is complete when no message came for albumMs.
+    clearTimeout(album.timer);
+    const a = album;
+    album.timer = setTimeout(() => {
+      this.albums.delete(key);
+      a.done();
+    }, this.o.albumMs ?? ALBUM_MS);
+  }
+
+  /** Downloads the files of the messages. Undefined when the sender is not known or no file came. */
+  private async mediaEvent(messages: Message[], me: { id: number; username: string }): Promise<InboundEvent | undefined> {
+    // In an album, only one message has the caption.
+    const lead = messages.find((x) => x.caption) ?? messages[0]!;
+    if (!lead.from) return undefined;
+    const e = this.eventFor(lead, lead.from.id, me);
+    // Check the sender before the download: files of unknown senders are never downloaded (05).
+    if (!e) return undefined;
+    const attachments: Media[] = [];
+    for (const m of messages) {
+      const f = fileOf(m);
+      if (!f) continue;
+      const what = f.kind === "image" ? "photo" : "video";
+      if ((f.size ?? 0) > MAX_DOWNLOAD_BYTES) {
+        await this.notice(e.conversationId, `The ${what} is too big: a bot can get files up to 20 MB.${f.kind === "video" ? " Send a shorter clip, or compress it first." : ""}`);
+        continue;
+      }
+      try {
+        attachments.push(this.save(await this.download(f.fileId), m, f));
+      } catch (err) {
+        this.log(`telegram: ${what} download failed: ${err instanceof Error ? err.message : String(err)}`);
+        await this.notice(e.conversationId, `I could not get the ${what}. Send it again.`);
+      }
+    }
+    if (!attachments.length) return undefined;
+    // A caption that starts with "/" is not a command: the files go to the model.
+    return { ...e, kind: "message", attachments };
+  }
+
+  /** The bytes of a file. The download URL has the bot token: it never goes in a log line or an error. */
+  private async download(fileId: string): Promise<Uint8Array> {
+    if (this.o.download) return this.o.download(fileId);
+    const token = this.o.token;
+    try {
+      const file = await this.bot.api.getFile(fileId);
+      if (!file.file_path) throw new Error("Telegram gave no file path");
+      const res = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (e) {
+      throw new Error((e instanceof Error ? e.message : String(e)).replaceAll(token, "<token>"));
+    }
+  }
+
+  private save(data: Uint8Array, m: Message, f: TelegramFile): Media {
+    const dir = join(this.o.mediaDir ?? join(homedir(), ".zeta", "media"), new Date().toISOString().slice(0, 10));
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `${m.chat.id}-${m.message_id}.${extOf(f.mime)}`);
+    writeFileSync(path, data);
+    return f.name ? { kind: f.kind, path, mime: f.mime, name: f.name } : { kind: f.kind, path, mime: f.mime };
+  }
+
+  private async notice(conversationId: string, text: string) {
+    await this.send(conversationId, { text }).catch((e) => this.log(`telegram: notice failed: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
+  /** Events of a chat go out in the order of its messages, also when one waits for a download. */
+  private emit(chatId: number, produce: () => Promise<InboundEvent | undefined>, onEvent: (e: InboundEvent) => void) {
+    const next: Promise<void> = (this.chains.get(chatId) ?? Promise.resolve())
+      .then(produce)
+      .then((e) => {
+        if (e && !this.stopped) onEvent(e);
+      })
+      .catch((e) => this.log(`telegram: message failed: ${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => {
+        if (this.chains.get(chatId) === next) this.chains.delete(chatId);
+      });
+    this.chains.set(chatId, next);
   }
 
   /**
@@ -254,6 +432,8 @@ export class TelegramAdapter implements ChannelAdapter {
   async stop(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.retry);
+    for (const a of this.albums.values()) clearTimeout(a.timer);
+    this.albums.clear();
     await this.bot.stop();
   }
 }

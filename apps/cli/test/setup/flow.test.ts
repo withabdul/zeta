@@ -123,8 +123,8 @@ describe("minimal setup", () => {
 });
 
 describe("full setup", () => {
-  test("roles: a model, or the default model again", async () => {
-    const config: CliConfig = { roles: { vision: { provider: "anthropic", model: "haiku" } } };
+  test("roles: a model for smol; an old vision role gets no question", async () => {
+    const config = { roles: { vision: { provider: "anthropic", model: "haiku" } } } as CliConfig;
     const { d, calls, saved } = deps({
       config,
       answers: [
@@ -132,7 +132,6 @@ describe("full setup", () => {
         ["Default model", "Haiku"],
         ["smol model", "Sonnet"],
         ["Effort", "low"],
-        ["vision model", "Same as the default model"],
         ["memory writer", false],
         ["Steer", false],
         ["Telegram", false],
@@ -140,8 +139,17 @@ describe("full setup", () => {
       ],
     });
     await runSetup("full", d);
-    expect(calls).toEqual(["role default anthropic/haiku -", "role smol anthropic/sonnet low", "clear vision"]);
+    expect(calls).toEqual(["role default anthropic/haiku -", "role smol anthropic/sonnet low"]);
     expect(saved).toEqual([{ memoryAuto: false }, { steer: false }]);
+  });
+
+  test("roles: the default model again clears smol", async () => {
+    const { d, calls } = deps({
+      config: { roles: { smol: { provider: "anthropic", model: "sonnet" } } },
+      answers: [["is ready", "Keep it"], ["Default model", "Haiku"], ["smol model", "Same as the default model"], ["memory", false], ["Steer", false], ["Telegram", false], ["scheduler", false]],
+    });
+    await runSetup("full", d);
+    expect(calls).toEqual(["role default anthropic/haiku -", "clear smol"]);
   });
 
   test("telegram: checks the token, then saves the key and the settings", async () => {
@@ -150,7 +158,6 @@ describe("full setup", () => {
         ["is ready", "Keep it"],
         ["Default model", "Haiku"],
         ["smol model", "Same as the default model"],
-        ["vision model", "Same as the default model"],
         ["memory writer", false],
         ["Steer", true],
         ["Telegram channel", true],
@@ -173,14 +180,14 @@ describe("full setup", () => {
   test("telegram: a stored token can stay, and an empty token skips it", async () => {
     const kept = deps({
       config: { telegram: { owner: 5, cwd: "D:/work" } },
-      answers: [["is ready", "Keep it"], ["Default model", "Haiku"], ["smol", 0], ["vision", 0], ["memory", false], ["Steer", true], ["Telegram", true], ["bot token is stored", "Keep it"], ["user ID", "5"], ["allowed", ""], ["groups", ""], ["Work folder", "D:/work"], ["scheduler", false]],
+      answers: [["is ready", "Keep it"], ["Default model", "Haiku"], ["smol", 0], ["memory", false], ["Steer", true], ["Telegram", true], ["bot token is stored", "Keep it"], ["user ID", "5"], ["allowed", ""], ["groups", ""], ["Work folder", "D:/work"], ["scheduler", false]],
     });
     kept.d.keys = { telegram: "123:abc" };
     await runSetup("full", kept.d);
     expect(kept.keys).toEqual([]);
     expect(kept.saved).toContainEqual({ telegram: { owner: 5, cwd: "D:/work" } });
 
-    const skipped = deps({ answers: [["is ready", "Keep it"], ["Default model", "Haiku"], ["smol", 0], ["vision", 0], ["memory", false], ["Steer", true], ["Telegram", true], ["Bot token", ""], ["scheduler", false]] });
+    const skipped = deps({ answers: [["is ready", "Keep it"], ["Default model", "Haiku"], ["smol", 0], ["memory", false], ["Steer", true], ["Telegram", true], ["Bot token", ""], ["scheduler", false]] });
     const out = await runSetup("full", skipped.d);
     expect(out).toContain("telegram: skipped");
     expect(skipped.keys).toEqual([]);
@@ -193,7 +200,6 @@ describe("full setup", () => {
         ["is ready", "Keep it"],
         ["Default model", "Haiku"],
         ["smol", 0],
-        ["vision", 0],
         ["memory", false],
         ["Steer", true],
         ["Telegram", false],

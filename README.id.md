@@ -21,16 +21,16 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 
 | Lokasi | Status | Dokumen |
 | :--- | :--- | :--- |
-| `packages/core` | Antarmuka *engine*, *loop* Zeta, antarmuka penyedia model, registri *tool*, *policy engine*, dan pemotongan keluaran | 02, 03, 05 |
+| `packages/core` | Antarmuka *engine*, *loop* Zeta, antarmuka penyedia model, registri *tool*, *policy engine*, dan pemotongan keluaran. Input media: `UserInput` (teks + gambar dan video), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: *loop* Claude Agent SDK dengan kebijakan dan *tool* Zeta | 02 |
 | `packages/memory` | Penyimpanan SQLite (`~/.zeta/memory.db`): fakta dengan satu nilai berlaku per subjek, episode dengan FTS5, namespace. Tool `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Blok memori (profil + fakta dan episode terkait) di setiap giliran. Memory writer (model smol, mati secara bawaan), saran, tampilan `USER.md` / `MEMORY.md`, decay | 04 |
 | `packages/config` | Berkas pemilik di `~/.zeta` yang dipakai bersama oleh CLI dan *daemon*: `config.json`, `secrets/keys.json` | — |
-| `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan) | 05, 06 |
+| `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, pertanyaan ya/tidak ke pengirim, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan, foto dan video) | 05, 06 |
 | `packages/scheduler` | Job di SQLite (`~/.zeta/scheduler.db`): cron (5 field, zona waktu pemilik) dan *follow-up*. Tool `schedule_task`, `list_scheduled`, `cancel_scheduled`. *Heartbeat*: kode memeriksa sumber dulu, lalu satu panggilan *router* (model smol) hanya jika ada catatan. *Interrupt policy*: jam tenang, batas pesan per jam, *digest*, dan *mute* per tipe event | 06 |
 | `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git. `settings_get` / `settings_set`: zona waktu pemilik dan *memory writer* di `~/.zeta/config.json` (perubahan butuh persetujuan) | 02 |
-| `packages/runner` | Belum diisi (*shell runner*, tanpa *sandbox* pada versi 1) | 05 |
+| `packages/runner` | Frame video dengan ffmpeg (`extractFrames`). *Shell runner*: belum ada (tanpa *sandbox* pada versi 1) | 05, 06 |
 | `packages/evals` | Belum diisi | 08 |
-| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol, vision) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata | 02, 04, 05, 06 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png` dan `@klip.mp4` melampirkan gambar atau video), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata | 02, 04, 05, 06 |
 | `apps/daemon` | *Daemon* Telegram: obrolan pemilik memakai mode assistant dengan memori; pengirim yang diizinkan memakai mode chat tanpa *tool* berkas, *shell*, atau memori. *Scheduler*: job berjalan di sesi *background*, hasilnya dikirim ke obrolan pemilik; perintah pemilik `/jobs`, `/mute`, `/unmute`. Dijalankan dengan `zeta daemon` | 01, 06 |
 
 ## Perintah
@@ -64,7 +64,7 @@ zeta setup --full      # Minimal + peran model, steer, Telegram, scheduler
 zeta setup gateway     # hanya satu bagian; boleh lebih dari satu: zeta setup provider model
 ```
 
-Bagian yang tersedia: `provider` (login/API key), `model` (model default dan *effort*), `roles` (smol dan vision), `memory`, `steer`, `gateway` (Telegram, bisa juga `telegram`), `scheduler`. Bagian selalu dijalankan dengan urutan ini. `model` dan `roles` butuh *sign-in*; jika belum ada, jalankan `zeta setup provider` dulu.
+Bagian yang tersedia: `provider` (login/API key), `model` (model default dan *effort*), `roles` (smol), `memory`, `steer`, `gateway` (Telegram, bisa juga `telegram`), `scheduler`. Bagian selalu dijalankan dengan urutan ini. `model` dan `roles` butuh *sign-in*; jika belum ada, jalankan `zeta setup provider` dulu.
 
 Menjalankan `zeta` pertama kali tanpa `~/.zeta/config.json` juga menawarkan *setup* yang sama (boleh dilewati). Kamu bisa menjalankan `zeta setup` lagi kapan saja: nilai yang sudah tersimpan menjadi pilihan awal tiap pertanyaan, dan Ctrl+C mempertahankan apa yang sudah kamu simpan sebelumnya. *Setup* menulis `~/.zeta/config.json` dan `~/.zeta/secrets/keys.json`; kamu tetap bisa mengeditnya sendiri.
 
@@ -120,6 +120,16 @@ Saat Zeta bekerja, obrolan menampilkan "typing". Balasan dikirim sebagai *rich m
 *Topic*: setiap *topic* adalah sesi tersendiri, baik di grup forum maupun di obrolan pribadi yang memakai *topic* (aktifkan *threaded mode* untuk bot di @BotFather). Balasan, notifikasi job, dan persetujuan kembali ke *topic* tempat sesi itu berada. *Digest* dikirim ke obrolan pribadi pemilik.
 
 Grup: Zeta hanya menjawab pesan yang menyebut bot (`@bot_kamu`), membalas pesan bot, atau berupa perintah (`/status`, `/status@bot_kamu`). Setiap pengirim punya sesi sendiri di setiap *topic*, jadi pengirim yang diizinkan tidak pernah memakai sesi pemilik. Pemilik punya hak penuh di grup: anggota lain bisa membaca balasannya, jadi tambahkan hanya grup yang kamu percaya. Jika bot tidak menerima *mention*, matikan *privacy mode* di @BotFather (`/setprivacy`) atau jadikan bot admin.
+
+#### Foto dan video
+
+Pemilik dan pengirim yang diizinkan bisa mengirim foto, video, dan *video note*. *Caption* menjadi teks pesan; di grup, *caption* harus menyebut bot. Satu album menjadi satu pesan. *Daemon* menyimpan berkas di `~/.zeta/media/<tanggal>/` dan menghapus folder hari yang lebih tua dari 7 hari saat *daemon* mulai.
+
+- Bot hanya bisa mengambil berkas sampai 20 MB. Untuk berkas yang lebih besar, Zeta membalas bahwa berkas terlalu besar. Kirim klip yang lebih pendek, atau kompres dulu.
+- Model bisa membaca gambar, tapi tidak bisa membaca video. Untuk video, Zeta bertanya dulu: "Extract up to 8 frames from each video with ffmpeg?" (tombol Yes / No; hanya pengirim yang bisa menjawab; tanpa jawaban dalam 5 menit = tidak). Jika ya, model menerima frame sebagai gambar; audio tidak dibaca. Jika tidak, model menerima catatan bahwa video tidak dibaca. Untuk ini, install [ffmpeg](https://ffmpeg.org) (`ffmpeg` dan `ffprobe` ada di PATH); tanpa ffmpeg, model menerima catatan.
+- Gambar tetap ada di sesi dan dikirim lagi ke model di setiap pesan berikutnya, jadi gambar memakan token. Kirim `/new` setelah selesai dengan gambar itu. Balasan setelah foto atau video mengingatkan hal ini.
+
+CLI bekerja dengan cara yang sama: `@foto.png` atau `@klip.mp4` di *prompt* melampirkan berkas setelah lolos pemeriksaan kebijakan, dan pertanyaan video muncul sebagai *prompt* `[y/N]`.
 
 #### *Scheduler*
 
