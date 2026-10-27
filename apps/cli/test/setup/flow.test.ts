@@ -77,6 +77,25 @@ describe("minimal setup", () => {
     expect(s.left()).toBe(0);
   });
 
+  test("with more providers, the provider step asks which one; the next steps use it", async () => {
+    const qwen: ProviderModel[] = [{ value: "qwen3.8-max", label: "Qwen3.8 Max", id: "qwen3.8-max" }];
+    const { d, s, calls, keys } = deps({ answers: [["Model provider", "Alibaba Model Studio"], ["API key", "sk-sp-1"], ["Default model", "Qwen3.8 Max"], ["memory writer", false]] });
+    let loads = 0;
+    const alibaba = {
+      ...d.provider,
+      id: "alibaba",
+      name: "Alibaba Model Studio",
+      load: async (): Promise<ProviderState> => (loads++ === 0 ? { kind: "no-key" } : { kind: "ready", auth: "stored key", models: qwen }),
+      checkKey: async () => undefined,
+    };
+    d.providers = [d.provider, alibaba];
+    const out = await runSetup("minimal", d);
+    expect(keys).toEqual([["alibaba", "sk-sp-1"]]);
+    expect(calls).toContain("role default alibaba/qwen3.8-max -");
+    expect(out[0]).toBe("Alibaba Model Studio: stored key");
+    expect(s.left()).toBe(0);
+  });
+
   test("a model without effort levels asks no effort", async () => {
     const { d, s } = deps({ answers: [["is ready", "Keep it"], ["Default model", "Haiku"], ["memory writer", false]] });
     await runSetup("minimal", d);

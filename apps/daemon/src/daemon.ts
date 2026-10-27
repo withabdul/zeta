@@ -13,7 +13,22 @@ import {
   type CliConfig,
   type ConfigWatch,
 } from "@zeta/config";
-import { OutputStore, PolicyEngine, prepareInput, Session, systemTimeZone, ToolRegistry, type Mode, type TurnResult } from "@zeta/core";
+import {
+  OutputStore,
+  PolicyEngine,
+  prepareInput,
+  Session,
+  systemTimeZone,
+  ToolRegistry,
+  ZetaEngine,
+  type ApprovalRequest,
+  type Completer,
+  type Engine,
+  type Mode,
+  type ToolSpec,
+  type TurnResult,
+  type ZetaEngineOptions,
+} from "@zeta/core";
 import { Approvals, Questions, SessionManager, SessionStore, TelegramAdapter, type Command, type InboundEvent } from "@zeta/gateway";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
 import {
@@ -31,7 +46,8 @@ import {
   type ScheduledRun,
 } from "@zeta/scheduler";
 import { extractFrames } from "@zeta/runner";
-import { globTool, settingsTools } from "@zeta/tools";
+import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
+import { engineTools, globTool, guestTools, settingsTools } from "@zeta/tools";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +56,20 @@ import { join } from "node:path";
 
 /** Built-in tools for allowed senders: no file or shell tools. */
 const GUEST_TOOLS = ["WebSearch", "WebFetch"];
+
+/** An engine of the daemon: AgentSdkEngine (Anthropic) or ZetaEngine (Alibaba). */
+type DaemonEngine = Engine &
+  Completer & {
+    model: string | undefined;
+    effort: string | undefined;
+    timeZone: string | undefined;
+  };
+
+/** The engine of owner sessions and the engine of allowed senders, for one provider. */
+interface EnginePair {
+  owner: DaemonEngine;
+  guest: DaemonEngine;
+}
 
 /** Settings that apply only after a restart: the channel and the trust lists (05) do not change while the daemon runs. */
 const RESTART_KEYS = ["telegram"];
@@ -76,8 +106,8 @@ export class Daemon {
   readonly jobs: JobStore;
   readonly scheduler: Scheduler;
   private readonly cwd: string;
-  private readonly owner: AgentSdkEngine;
-  private readonly guest: AgentSdkEngine;
+  /** Owner and guest engines by provider id. */
+  private readonly engines: Record<string, EnginePair>;
   private memoryRuns: Promise<void> = Promise.resolve();
   /** The settings in use. telegram stays as it was at start until a restart. */
   private config: CliConfig;
@@ -102,32 +132,47 @@ export class Daemon {
     // Questions (example: frames of a video) go to the sender, in the chat of the message.
     this.questions = new Questions((conversationId, msg) => this.telegram.send(conversationId, msg));
 
-    const { model, effort } = savedRole(o.config, "default");
-    const common = {
-      policy: new PolicyEngine(),
-      outputs: new OutputStore(),
-      approve: this.approvals.request,
-      model,
-      effort,
-      apiKey: o.keys.anthropic,
-      timeZone,
+    const { provider, model, effort } = savedRole(o.config, "default");
+    const policy = new PolicyEngine();
+    const ownerTools = () => [globTool, ...memoryTools(this.memory), ...schedulerTools(this.jobs), ...settingsTools(o.configPath ?? CONFIG_PATH)];
+    const registry = (tools: ToolSpec[]) => tools.reduce((r, t) => r.register(t), new ToolRegistry());
+    const dynamic = (_s: Session, userText: string) => {
+      const block = memoryBlock(this.memory, userText);
+      return block ? [block] : [];
     };
-    this.owner = new AgentSdkEngine({
-      ...common,
-      registry: [globTool, ...memoryTools(this.memory), ...schedulerTools(this.jobs), ...settingsTools(o.configPath ?? CONFIG_PATH)].reduce((r, t) => r.register(t), new ToolRegistry()),
-      dynamic: (_s, userText) => {
-        const block = memoryBlock(this.memory, userText);
-        return block ? [block] : [];
-      },
-    });
     // Allowed senders do not see the owner's memory and cannot use file or shell tools.
     // Approvals of their sessions go to the owner's private chat, not to the guest's chat.
-    this.guest = new AgentSdkEngine({
-      ...common,
-      approve: (req) => this.approvals.request({ ...req, origin: undefined }),
-      registry: new ToolRegistry(),
-      builtinTools: GUEST_TOOLS,
-    });
+    const guestApprove = (req: ApprovalRequest) => this.approvals.request({ ...req, origin: undefined });
+
+    // The saved model goes to the engines of the saved provider only.
+    const sdk = { policy, approve: this.approvals.request, apiKey: o.keys.anthropic, timeZone, ...(provider === ALIBABA_ID ? {} : { model, effort }) };
+    const anthropic: EnginePair = {
+      owner: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), registry: registry(ownerTools()), dynamic }),
+      guest: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), approve: guestApprove, registry: new ToolRegistry(), builtinTools: GUEST_TOOLS }),
+    };
+    const api = alibabaApi({ apiKey: alibabaKey(() => o.keys[ALIBABA_ID]) });
+    const zeta = (approve: ZetaEngineOptions["approve"], tools: (outputs: OutputStore) => ToolSpec[], withMemory: boolean) => {
+      const outputs = new OutputStore();
+      return new ZetaEngine({
+        provider: api,
+        completer: api,
+        defaultModel: ALIBABA_DEFAULT_MODEL,
+        ...(provider === ALIBABA_ID ? { model, effort } : {}),
+        accepts: alibabaAccepts,
+        efforts: alibabaEfforts,
+        timeZone,
+        policy,
+        outputs,
+        approve,
+        registry: registry(tools(outputs)),
+        ...(withMemory ? { dynamic } : {}),
+      });
+    };
+    const alibaba: EnginePair = {
+      owner: zeta(this.approvals.request, (outputs) => [...ownerTools(), ...engineTools(outputs)], true),
+      guest: zeta(guestApprove, () => guestTools(), false),
+    };
+    this.engines = { anthropic, [ALIBABA_ID]: alibaba };
 
     const cwd = (this.cwd = tg.cwd ?? homedir());
     this.manager = new SessionManager({
@@ -162,14 +207,31 @@ export class Daemon {
       runTurn: (run, signal) => this.runScheduled(run, signal),
       muted: () => mutedTypes(preferenceMap(this.memory)),
       // everyMinutes 0 = off; a config change can turn it on.
-      heartbeat: { sources: [suggestionSource(this.memory)], completer: this.owner, model: router.model, effort: router.effort, everyMinutes: sc.heartbeatMinutes ?? HEARTBEAT_MINUTES },
+      // The router runs on the engine of the smol model's provider, read at each call: the config can change.
+      heartbeat: {
+        sources: [suggestionSource(this.memory)],
+        completer: { complete: (req) => this.pairOf(savedRole(this.config, "smol").provider).owner.complete(req) },
+        model: router.model,
+        effort: router.effort,
+        everyMinutes: sc.heartbeatMinutes ?? HEARTBEAT_MINUTES,
+      },
       log: o.log,
     });
   }
 
+  /** The engines of a provider. An unknown provider uses Anthropic. */
+  private pairOf(provider: string): EnginePair {
+    return this.engines[provider] ?? this.engines.anthropic!;
+  }
+
+  /** The engines of the default model. */
+  private get main(): EnginePair {
+    return this.pairOf(savedRole(this.config, "default").provider);
+  }
+
   /** Owner sessions use the owner engine; allowed senders the guest engine. */
-  private engineFor(s: Session): AgentSdkEngine {
-    return s.trust === "owner" ? this.owner : this.guest;
+  private engineFor(s: Session): DaemonEngine {
+    return s.trust === "owner" ? this.main.owner : this.main.guest;
   }
 
   async start() {
@@ -245,11 +307,15 @@ export class Daemon {
       this.jobs.setTimeZone(timeZone);
       lines.push(`Time zone: ${timeZone ?? `${systemTimeZone()} (system)`}. Cron jobs have new next run times.`);
     }
-    this.owner.timeZone = this.guest.timeZone = timeZone;
     const main = savedRole(next, "default");
-    for (const e of [this.owner, this.guest]) {
-      e.model = main.model;
-      e.effort = main.effort;
+    for (const pair of Object.values(this.engines)) {
+      for (const e of [pair.owner, pair.guest]) {
+        e.timeZone = timeZone;
+        // The saved model is a model of its provider: the engines of the other provider use their defaults.
+        const own = pair === this.pairOf(main.provider);
+        e.model = own ? main.model : undefined;
+        e.effort = own ? main.effort : undefined;
+      }
     }
     const router = savedRole(next, "smol");
     this.scheduler.configure({
@@ -290,7 +356,7 @@ export class Daemon {
     if (run.guarded) s.guarded = true;
     s.origin = run.origin;
     try {
-      return await this.owner.runTurn(s, { text: run.text }, signal);
+      return await this.main.owner.runTurn(s, { text: run.text }, signal);
     } finally {
       if (!run.once) this.store.save(run.key, s);
     }
@@ -299,10 +365,10 @@ export class Daemon {
   /** Same rule as the CLI: off unless the owner turned it on (/memory auto on). One run at a time. */
   private writeMemory(s: Session, ownerText: string, replyText: string) {
     if (!this.config.memoryAuto) return;
-    const { model, effort } = savedRole(this.config, "smol");
+    const { provider, model, effort } = savedRole(this.config, "smol");
     this.memoryRuns = this.memoryRuns.then(async () => {
       try {
-        const r = await writeMemory(this.memory, this.owner, { ownerText, replyText, guarded: s.guarded, sessionId: s.id, model, effort });
+        const r = await writeMemory(this.memory, this.pairOf(provider).owner, { ownerText, replyText, guarded: s.guarded, sessionId: s.id, model, effort });
         const prefs = preferenceMap(this.memory);
         for (const live of this.manager.sessions()) {
           if (live.trust !== "owner") continue;

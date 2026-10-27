@@ -37,7 +37,13 @@ export interface MediaSupport {
 
 export type Message =
   | { role: "user"; content: string; media?: Media[] }
-  | { role: "assistant"; content: string; toolCalls: ToolCall[] }
+  | {
+      role: "assistant";
+      content: string;
+      toolCalls: ToolCall[];
+      /** Thinking text of the model. Some providers need it back in the next requests. */
+      reasoning?: string;
+    }
   | { role: "tool"; toolCallId: string; name: string; content: string; isError: boolean };
 
 export interface ToolDef {
@@ -59,6 +65,8 @@ export interface ModelRequest {
   dynamic: ContextBlock[];
   history: Message[];
   maxOutputTokens: number;
+  /** Effort level, a value that the model supports. Undefined = the model default. */
+  effort?: string;
 }
 
 export interface Usage {
@@ -70,6 +78,7 @@ export interface Usage {
 export interface ModelResponse {
   text: string;
   toolCalls: ToolCall[];
+  reasoning?: string;
   usage: Usage;
   costUsd: number;
 }

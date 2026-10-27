@@ -6,20 +6,33 @@ An `Engine` runs one turn. Zeta has two:
 
 | Engine | Loop | Zeta controls | Claude Code controls |
 | :--- | :--- | :--- | :--- |
-| `ZetaEngine` (`@zeta/core`) | `runTurn` below, over a `Provider` | Everything in this doc and in 03 | — |
+| `ZetaEngine` (`@zeta/core`) | `runTurn` below, over a `Provider`. First provider: `OpenAiProvider` (`@zeta/openai`) for Alibaba Model Studio Token Plan | Everything in this doc and in 03 | — |
 | `AgentSdkEngine` (`@zeta/claude-agent`) | Claude Agent SDK `query()` | System prompt, per-turn context, policy (PreToolUse hook + `canUseTool`), Zeta tools (in-process MCP server), guarded mode, budget limits (`maxTurns`, `maxBudgetUsd`), session resume | Loop, built-in tools, compaction, prompt caching, output handling |
 
 Rules for `AgentSdkEngine`:
 
 - Zeta policy runs in the `PreToolUse` hook, because Claude Code calls `canUseTool` only for calls it has not approved. `canUseTool` reuses the hook decision, so the owner is not asked twice.
 - Isolation from the host Claude Code setup: `settingSources: []`, `strictMcpConfig: true`, auto memory off, claude.ai connectors off.
-- System prompt: Zeta's own static `CORE_PROMPT` (`prompt.ts`), not the `claude_code` preset. The preset is Claude Code's identity, coding guidance, and human-in-the-loop permission model; Zeta has its own identity, modes, and policy engine. The core prompt has no per-turn values, so the prefix stays cached.
+- System prompt: Zeta's own static `CORE_PROMPT` (`prompt.ts` in `@zeta/core`), not the `claude_code` preset. The preset is Claude Code's identity, coding guidance, and human-in-the-loop permission model; Zeta has its own identity, modes, and policy engine. The core prompt has no per-turn values, so the prefix stays cached.
 - Per-turn context (block 7 below): `contextBlock()` puts a `<context>` block (mode, mode role text, local date/time, cwd, platform, guarded state) in front of the user message. Only the request gets it; `Session.history` keeps the owner's text. A mode change does not break the cache.
 - Built-in tools are limited to a list (`DEFAULT_BUILTIN_TOOLS`). Unknown tools are treated as `external` (owner approval).
 - Known gap: the built-in `Grep` can show lines from secret files when it searches a folder. Replace it with a Zeta `search` tool that skips secret files.
 - Auth: the SDK uses `ANTHROPIC_API_KEY` or the Claude login on the machine. The SDK docs say: "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK." Zeta is for the owner only (00) and is not offered to others. The owner decides if subscription use fits the terms.
 - Each session starts a Claude Code process. Measure its RAM against the 500 MB target (01).
 - `complete()` is a one-shot call for small background work (`Completer` in core): no tools, no MCP servers, session not saved, `outputFormat: json_schema`, `maxTurns` 3, `maxBudgetUsd` 0.1. The memory writer (04) uses it.
+
+Rules for `ZetaEngine`:
+
+- Same core prompt as the Agent SDK engine (`corePrompt()` in `@zeta/core`, without the TodoWrite line) and the same `<context>` block. The per-turn blocks go in front of the last user message of the request; `Session.history` keeps the owner's text.
+- Tools: the Agent SDK has its own built-in tools; the Zeta engine gets Zeta's: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` (`engineTools()` in `@zeta/tools`), plus Glob, memory, scheduler and settings tools. Same names, so the prompt and the policy rules are the same. `Grep` skips secret files in a folder search. `Bash` runs in the platform shell (PowerShell on Windows) with a clean environment: no API keys. Allowed senders get `WebFetch` only.
+- Steer: messages typed while the turn runs go in as one user message after the tool results of the round (`STEER_NOTE` in front).
+- Progress: `onEvent` gets the text, each tool call and each result. The CLI shows them as with the Agent SDK.
+- Thinking text (`reasoning_content`) stays in the assistant message of history and goes back in the next requests: Qwen 3.8, DeepSeek, GLM and Kimi need it.
+- `/stop`: the signal goes into the HTTP request. A tool call that has not started gets a "skipped" result, so the history stays valid.
+- Effort: `ModelRequest.effort`, sent as `reasoning_effort`. `ZetaEngineOptions.efforts(model)` lists the levels of a model; the engine sends no other level, because the API rejects it. The default sends nothing.
+- Cost: Token Plan counts a monthly quota, so `costUsd` is 0. The step and time limits of the mode stay.
+- Output limit: Alibaba gets no `max_completion_tokens` (`sendMaxTokens: false`): the limit counts the thinking, and the loop's 4096 would cut the answer. `finish_reason: "length"` with no text and no tool calls is an error, not an empty answer.
+- History is in memory only. A daemon restart loses it (ROADMAP item 2).
 
 ## Model roles (D9)
 

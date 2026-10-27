@@ -21,16 +21,17 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 
 | Lokasi | Status | Dokumen |
 | :--- | :--- | :--- |
-| `packages/core` | Antarmuka *engine*, *loop* Zeta, antarmuka penyedia model, registri *tool*, *policy engine*, dan pemotongan keluaran. Input media: `UserInput` (teks + gambar dan video), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
+| `packages/core` | Antarmuka *engine*, *loop* Zeta dan `ZetaEngine`, antarmuka penyedia model, *system prompt* Zeta, registri *tool*, *policy engine*, dan pemotongan keluaran. Input media: `UserInput` (teks + gambar dan video), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: *loop* Claude Agent SDK dengan kebijakan dan *tool* Zeta | 02 |
+| `packages/openai` | `OpenAiProvider`: penyedia untuk API Chat Completions yang kompatibel dengan OpenAI (*tool call*, gambar, teks *thinking*, JSON untuk *memory writer*). Alibaba Model Studio Token Plan: *endpoint* dan daftar model | 02 |
 | `packages/memory` | Penyimpanan SQLite (`~/.zeta/memory.db`): fakta dengan satu nilai berlaku per subjek, episode dengan FTS5, namespace. Tool `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Blok memori (profil + fakta dan episode terkait) di setiap giliran. Memory writer (model smol, mati secara bawaan), saran, tampilan `USER.md` / `MEMORY.md`, decay | 04 |
 | `packages/config` | Berkas pemilik di `~/.zeta` yang dipakai bersama oleh CLI dan *daemon*: `config.json`, `secrets/keys.json` | — |
 | `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, pertanyaan ya/tidak ke pengirim, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan, foto dan video) | 05, 06 |
 | `packages/scheduler` | Job di SQLite (`~/.zeta/scheduler.db`): cron (5 field, zona waktu pemilik) dan *follow-up*. Tool `schedule_task`, `list_scheduled`, `cancel_scheduled`. *Heartbeat*: kode memeriksa sumber dulu, lalu satu panggilan *router* (model smol) hanya jika ada catatan. *Interrupt policy*: jam tenang, batas pesan per jam, *digest*, dan *mute* per tipe event | 06 |
-| `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git. `settings_get` / `settings_set`: zona waktu pemilik dan *memory writer* di `~/.zeta/config.json` (perubahan butuh persetujuan) | 02 |
-| `packages/runner` | Frame video dengan ffmpeg (`extractFrames`). *Shell runner*: belum ada (tanpa *sandbox* pada versi 1) | 05, 06 |
+| `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git. `settings_get` / `settings_set`: zona waktu pemilik dan *memory writer* di `~/.zeta/config.json` (perubahan butuh persetujuan). *Tool* untuk Zeta *engine*: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
+| `packages/runner` | Frame video dengan ffmpeg (`extractFrames`). *Shell runner* untuk `Bash`: *environment* bersih (tanpa API key), batas waktu, batas keluaran. Tanpa *sandbox* pada versi 1 | 05, 06 |
 | `packages/evals` | Belum diisi | 08 |
-| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png` dan `@klip.mp4` melampirkan gambar atau video), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata, input multibaris | 02, 04, 05, 06 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine` (Anthropic) atau `ZetaEngine` (Alibaba), saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png` dan `@klip.mp4` melampirkan gambar atau video), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata, input multibaris | 02, 04, 05, 06 |
 | `apps/daemon` | *Daemon* Telegram: obrolan pemilik memakai mode assistant dengan memori; pengirim yang diizinkan memakai mode chat tanpa *tool* berkas, *shell*, atau memori. *Scheduler*: job berjalan di sesi *background*, hasilnya dikirim ke obrolan pemilik; perintah pemilik `/jobs`, `/mute`, `/unmute`. Dijalankan dengan `zeta daemon` | 01, 06 |
 
 ## Perintah
@@ -80,7 +81,29 @@ zeta setup gateway     # hanya satu bagian; boleh lebih dari satu: zeta setup pr
 
 Bagian yang tersedia: `provider` (login/API key), `model` (model default dan *effort*), `roles` (smol), `memory`, `steer`, `gateway` (Telegram, bisa juga `telegram`), `scheduler`. Bagian selalu dijalankan dengan urutan ini. `model` dan `roles` butuh *sign-in*; jika belum ada, jalankan `zeta setup provider` dulu.
 
+Bagian `provider` menanyakan penyedia mana yang dipakai, lalu cara masuknya.
+
 Menjalankan `zeta` pertama kali tanpa `~/.zeta/config.json` juga menawarkan *setup* yang sama (boleh dilewati). Kamu bisa menjalankan `zeta setup` lagi kapan saja: nilai yang sudah tersimpan menjadi pilihan awal tiap pertanyaan, dan Ctrl+C mempertahankan apa yang sudah kamu simpan sebelumnya. *Setup* menulis `~/.zeta/config.json` dan `~/.zeta/secrets/keys.json`; kamu tetap bisa mengeditnya sendiri.
+
+### Penyedia model (*provider*)
+
+| Penyedia | *Engine* | Cara masuk | Model |
+| :--- | :--- | :--- | :--- |
+| Anthropic | `AgentSdkEngine` (Claude Agent SDK) | Login Claude Code, `ANTHROPIC_API_KEY`, atau key yang tersimpan | Dari Agent SDK |
+| Alibaba Model Studio | `ZetaEngine` (*loop* Zeta sendiri) | `ALIBABA_API_KEY`, atau key yang tersimpan | Daftar tetap Token Plan: Qwen3.8 Max (default), Qwen3.8 Flash, Qwen3.7, DeepSeek V4, GLM-5, dan lainnya |
+
+Alibaba Model Studio:
+
+- Hanya **Token Plan** (Personal atau Team), internasional. Token Plan hanya punya satu region, Singapura: `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` (API kompatibel OpenAI).
+- Ambil key di konsol Model Studio: Token Plan → My Subscription. Key Token Plan diawali `sk-sp-`. Key *pay-as-you-go* atau Coding Plan tidak bisa dipakai di *endpoint* ini.
+- Alibaba hanya mengizinkan Token Plan untuk pemakaian interaktif di *coding tool* dan *agent tool*. Job terjadwal, *heartbeat*, dan *memory writer* adalah panggilan tanpa pemilik. Kalau kamu memakai Alibaba untuk itu, itu keputusanmu sendiri.
+- Zeta *engine* memakai *tool* Zeta sendiri: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash` (PowerShell di Windows, bash di sistem lain, tanpa API key Zeta), `WebFetch`, dan `read_output`. Belum ada pencarian web.
+- Gambar: hanya Qwen3.8 Max, Qwen3.8 Flash, dan Qwen3.7 Plus yang bisa membacanya. Model lain mendapat catatan teks.
+- *Effort* (`/effort`, `/model`): dikirim sebagai `reasoning_effort`, hanya dengan level yang diterima model: Qwen3.8 Max dan Flash `low`, `medium`, `xhigh` (default `xhigh`); DeepSeek V4 Pro dan GLM-5.2 `high`, `max`; DeepSeek V4.1 Flash `low`, `high`, `max`; GLM-5.3 `low`, `high`, `max`. Alibaba tidak mendokumentasikan level untuk model lain, jadi model itu tidak punya level. "default" tidak mengirim *effort*: model memakai default-nya sendiri.
+- Biaya: Token Plan menghitung kuota bulanan, bukan dolar, jadi biaya per giliran tampil $0. Batas langkah tiap mode tetap berlaku.
+- Batas output: Zeta tidak mengirim batas, jadi model memakai batasnya sendiri. Batas itu juga menghitung *thinking*, dan *effort* tinggi bisa berpikir lama. Kalau batas memotong jawaban sebelum jawaban dimulai, giliran berakhir dengan error yang menjelaskannya; pakai *effort* yang lebih rendah.
+- Mengganti penyedia di `/model` memulai sesi baru, karena tiap *engine* menyimpan riwayat dalam bentuk berbeda.
+- Riwayat Zeta *engine* hanya ada di memori proses: setelah *daemon* restart, chat Alibaba mulai dari awal. Memori jangka panjang tetap ada.
 
 ### *Daemon* Telegram
 

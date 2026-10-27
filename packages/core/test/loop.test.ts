@@ -1,15 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import * as z from "zod";
 import {
+  FakeCompleter,
   FakeProvider,
   OutputStore,
   PolicyEngine,
   runTurn,
   Session,
+  STEER_NOTE,
   ToolRegistry,
+  ZetaEngine,
   type ApprovalRequest,
   type LoopDeps,
   type ToolSpec,
+  type TurnEvent,
 } from "../src";
 
 const echo: ToolSpec<{ text: string; lang: string }> = {
@@ -139,6 +143,46 @@ describe("runTurn", () => {
     expect(session.history.at(-1)).toMatchObject({ role: "tool", content: "skipped: max_steps" });
   });
 
+  test("events: text, then each call and its result", async () => {
+    const { deps, session } = setup([{ text: "Let me echo.", ...call("echo", { text: "a" }) }, { text: "done" }]);
+    const events: TurnEvent[] = [];
+    deps.onEvent = (e) => events.push(e);
+    await runTurn(deps, session, { text: "hi" });
+    expect(events.map((e) => e.kind)).toEqual(["text", "call", "result", "text"]);
+    expect(events[2]).toMatchObject({ kind: "result", output: "id:a", isError: false });
+    expect((events[2] as { call: unknown }).call).toBe((events[1] as { call: unknown }).call);
+  });
+
+  test("steer messages go in after the tool results", async () => {
+    const { deps, provider, session } = setup([call("echo", { text: "a" }), { text: "ok" }]);
+    const queue = ["stop after this"];
+    deps.steer = () => queue.splice(0);
+    await runTurn(deps, session, { text: "hi" });
+    const second = provider.requests[1]!.history;
+    expect(second.at(-2)).toMatchObject({ role: "tool" });
+    expect(second.at(-1)).toEqual({ role: "user", content: `${STEER_NOTE}\n\nstop after this` });
+  });
+
+  test("the thinking of the model stays in history", async () => {
+    const { deps, session } = setup([{ text: "ok", reasoning: "short answer" }]);
+    await runTurn(deps, session, { text: "hi" });
+    expect(session.history.at(-1)).toEqual({ role: "assistant", content: "ok", toolCalls: [], reasoning: "short answer" });
+  });
+
+  test("an abort during the model call stops the turn", async () => {
+    const stop = new AbortController();
+    const { deps, session } = setup([]);
+    deps.provider = {
+      generate: async (_req, signal) => {
+        stop.abort();
+        signal?.throwIfAborted();
+        return { text: "never", toolCalls: [], usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }, costUsd: 0 };
+      },
+    };
+    const r = await runTurn(deps, session, { text: "hi" }, stop.signal);
+    expect(r.status).toBe("stopped");
+  });
+
   test("an aborted signal stops the turn before the next model call", async () => {
     const stop = new AbortController();
     const { deps, provider, session } = setup(
@@ -148,5 +192,60 @@ describe("runTurn", () => {
     const r = await runTurn(deps, session, { text: "hi" }, stop.signal);
     expect(r).toMatchObject({ status: "stopped", steps: 2 });
     expect(provider.requests).toHaveLength(2);
+  });
+});
+
+describe("ZetaEngine", () => {
+  function engine(script: ConstructorParameters<typeof FakeProvider>[0]) {
+    const { deps, provider, session } = setup(script);
+    const { model: _m, system: _s, accepts: _a, ...rest } = deps;
+    const completer = new FakeCompleter([{ ok: true }]);
+    const e = new ZetaEngine({
+      ...rest,
+      defaultModel: "base",
+      completer,
+      accepts: (m) => ({ image: m === "vision", video: false }),
+      efforts: (m) => (m === "base" ? ["low", "high"] : []),
+    });
+    return { e, provider, session, completer };
+  }
+
+  test("the core prompt and the <context> block go to the provider; the model can change", async () => {
+    const { e, provider, session } = engine([{ text: "a" }, { text: "b" }]);
+    e.timeZone = "Asia/Jakarta";
+    await e.runTurn(session, { text: "hi" });
+    const req = provider.requests[0]!;
+    expect(req.model).toBe("base");
+    expect(req.prefix.system).toStartWith("You are Zeta");
+    expect(req.prefix.system).not.toContain("TodoWrite");
+    expect(req.dynamic[0]!.label).toBe("context");
+    expect(req.dynamic[0]!.text).toContain("mode: assistant");
+    expect(req.dynamic[0]!.text).toContain("Asia/Jakarta");
+    e.model = "other";
+    await e.runTurn(session, { text: "again" });
+    expect(provider.requests[1]!.model).toBe("other");
+  });
+
+  test("accepts follows the model; complete uses the default model when none is given", async () => {
+    const { e, completer } = engine([]);
+    expect(e.accepts.image).toBe(false);
+    e.model = "vision";
+    expect(e.accepts.image).toBe(true);
+    await e.complete({ system: "s", prompt: "p", schema: {} });
+    expect(completer.requests[0]!.model).toBe("base");
+  });
+
+  test("an effort goes only to a model that has it", async () => {
+    const { e, provider, session, completer } = engine([{ text: "a" }, { text: "b" }, { text: "c" }]);
+    e.effort = "high";
+    await e.runTurn(session, { text: "1" });
+    e.effort = "max";
+    await e.runTurn(session, { text: "2" });
+    e.model = "other";
+    e.effort = "high";
+    await e.runTurn(session, { text: "3" });
+    expect(provider.requests.map((r) => r.effort)).toEqual(["high", undefined, undefined]);
+    await e.complete({ effort: "low", system: "s", prompt: "p", schema: {} });
+    expect(completer.requests[0]!.effort).toBe("low");
   });
 });

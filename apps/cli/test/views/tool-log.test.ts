@@ -14,6 +14,21 @@ import {
 
 const strip = (t: string) => t.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 
+describe("ToolLog.record (Zeta engine events)", () => {
+  test("a call, then its result on the same entry", () => {
+    const log = new ToolLog();
+    const call = { id: "c1", name: "Read", args: { file_path: "a.ts" } };
+    expect(log.record({ kind: "text", text: "Reading." })).toEqual([{ kind: "text", text: "Reading." }]);
+    const [started] = log.record({ kind: "call", call });
+    expect(started).toMatchObject({ kind: "call", call: { id: "c1", name: "Read", input: { file_path: "a.ts" } } });
+    expect(log.running()).toHaveLength(1);
+    const [done] = log.record({ kind: "result", call, output: "1\tx\n2\ty", isError: false });
+    expect(done).toMatchObject({ kind: "result", call: { id: "c1", output: "1\tx\n2\ty", error: false } });
+    expect(log.running()).toHaveLength(0);
+    expect(log.record({ kind: "result", call: { ...call, id: "unknown" }, output: "", isError: false })).toEqual([]);
+  });
+});
+
 const assistant = (content: unknown[], parent: string | null = null) => ({ type: "assistant", parent_tool_use_id: parent, message: { content } }) as never;
 const user = (content: unknown[]) => ({ type: "user", parent_tool_use_id: null, message: { content } }) as never;
 const use = (id: string, name: string, input: unknown) => ({ type: "tool_use", id, name, input });

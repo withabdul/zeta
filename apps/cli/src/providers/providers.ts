@@ -1,7 +1,8 @@
 import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentSdkEngine } from "@zeta/claude-agent";
+import { ALIBABA_ID, ALIBABA_KEY_ENV, ALIBABA_KEY_URL, ALIBABA_MODELS, ALIBABA_NAME } from "@zeta/openai";
 
-// Model providers for /model. Anthropic runs on the Agent SDK engine; other providers come with their own engines.
+// Model providers for /model. Anthropic runs on the Agent SDK engine; Alibaba on the Zeta engine.
 
 import { EFFORTS, type Effort } from "@zeta/config";
 
@@ -111,6 +112,35 @@ export function anthropicProvider(
     setKey(k) {
       key = k;
       engine.setApiKey(k);
+    },
+  };
+}
+
+/**
+ * Alibaba Model Studio, Token Plan (Singapore). The model list is fixed: the API has no list for Token Plan keys.
+ * The key is in a box that the OpenAI provider of the Zeta engine reads for each request.
+ */
+export function alibabaProvider(o: { key: { value?: string }; checkKey(key: string): Promise<string | undefined> }): Provider {
+  return {
+    id: ALIBABA_ID,
+    name: ALIBABA_NAME,
+    keyEnv: ALIBABA_KEY_ENV,
+    keyUrl: ALIBABA_KEY_URL,
+
+    async load() {
+      const auth = process.env[ALIBABA_KEY_ENV] ? ALIBABA_KEY_ENV : o.key.value ? "stored key" : undefined;
+      if (!auth) return { kind: "no-key" };
+      return {
+        kind: "ready",
+        auth,
+        models: ALIBABA_MODELS.map((m) => ({ value: m.value, label: m.label, description: m.description, id: m.value, effort: m.effort })),
+      };
+    },
+
+    checkKey: (k) => o.checkKey(k),
+
+    setKey(k) {
+      o.key.value = k;
     },
   };
 }

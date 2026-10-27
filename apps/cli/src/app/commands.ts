@@ -167,12 +167,12 @@ export async function runCommand(app: App, cmd: Exclude<Command, { kind: "prompt
     case "model": {
       if (cmd.model) {
         models.set(cmd.model);
-        engine.effort = await models.restoreEffort();
+        models.engine.effort = await models.restoreEffort();
         return models.show();
       }
       const choice = await openModelPicker({
         providers: models.providers,
-        current: { provider: models.provider.id, model: engine.model, effort: engine.effort },
+        current: { provider: models.provider.id, model: engine.model, effort: models.effort() },
         efforts: models.efforts,
         roles: models.pickerRoles(),
         catalog: loadCatalog(),

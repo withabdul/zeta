@@ -25,6 +25,8 @@ export interface LoopDeps {
   /** Asks the owner (05). Resolves false on deny or timeout. */
   approve: (req: ApprovalRequest) => Promise<boolean>;
   model: string;
+  /** Undefined = the model default. */
+  effort?: string;
   system: string;
   /** Per-turn blocks (memory). userText is the owner's message of the turn. */
   dynamic?: (s: Session, userText: string) => ContextBlock[];
@@ -32,7 +34,20 @@ export interface LoopDeps {
   maxOutputTokens?: number;
   /** The media that the provider sends to the model. Undefined = none. */
   accepts?: MediaSupport;
+  /** Messages the owner sent while the turn runs (steer). Taken after each round of tool calls and given to the model. */
+  steer?: () => string[];
+  /** Sees the text, the tool calls and the results of the turn, for progress output. */
+  onEvent?: (e: TurnEvent) => void;
 }
+
+/** Progress of a turn. A result has the same call object as its call event. */
+export type TurnEvent =
+  | { kind: "text"; text: string }
+  | { kind: "call"; call: ToolCall }
+  | { kind: "result"; call: ToolCall; output: string; isError: boolean };
+
+/** The text in front of steer messages. */
+export const STEER_NOTE = "The owner sent this message while you worked. Read it now and change your work if it asks you to:";
 
 export interface TurnResult {
   status: "done" | "budget" | "loop" | "error" | "stopped";
@@ -58,22 +73,29 @@ export async function runTurn(deps: LoopDeps, s: Session, input: UserInput, sign
 
   s.history.push(input.media?.length ? { role: "user", content: userText, media: input.media } : { role: "user", content: userText });
 
+  const stopped = () => result("stopped", "", "stopped by the owner");
   while (true) {
-    if (signal?.aborted) return result("stopped", "", "stopped by the owner");
+    if (signal?.aborted) return stopped();
     let res;
     try {
-      res = await deps.provider.generate({
-        model: deps.model,
-        prefix: { tools: deps.registry.defs(), system: deps.system },
-        dynamic: deps.dynamic?.(s, userText) ?? [],
-        history: s.history,
-        maxOutputTokens: deps.maxOutputTokens ?? 4096,
-      });
+      res = await deps.provider.generate(
+        {
+          model: deps.model,
+          prefix: { tools: deps.registry.defs(), system: deps.system },
+          dynamic: deps.dynamic?.(s, userText) ?? [],
+          history: s.history,
+          maxOutputTokens: deps.maxOutputTokens ?? 4096,
+          ...(deps.effort ? { effort: deps.effort } : {}),
+        },
+        signal,
+      );
     } catch (e) {
+      if (signal?.aborted) return stopped();
       return result("error", "", e instanceof Error ? e.message : String(e));
     }
     budget.charge(res);
-    s.history.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls });
+    s.history.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls, ...(res.reasoning ? { reasoning: res.reasoning } : {}) });
+    if (res.text.trim()) deps.onEvent?.({ kind: "text", text: res.text });
 
     if (res.toolCalls.length === 0) return result("done", res.text);
 
@@ -84,14 +106,23 @@ export async function runTurn(deps: LoopDeps, s: Session, input: UserInput, sign
       return result("budget", res.text, stop);
     }
 
-    for (const call of res.toolCalls) {
+    for (const [i, call] of res.toolCalls.entries()) {
+      if (signal?.aborted) {
+        for (const rest of res.toolCalls.slice(i)) s.history.push(toolMessage(rest, "skipped: stopped by the owner", true));
+        return stopped();
+      }
+      deps.onEvent?.({ kind: "call", call });
       const msg = await executeCall(deps, s, call);
       s.history.push(msg);
+      deps.onEvent?.({ kind: "result", call, output: msg.content, isError: msg.isError });
       guard.record(call, msg);
     }
 
     const loop = guard.tripped();
     if (loop) return result("loop", res.text, loop);
+
+    const texts = deps.steer?.() ?? [];
+    if (texts.length) s.history.push({ role: "user", content: [STEER_NOTE, ...texts].join("\n\n") });
   }
 }
 
