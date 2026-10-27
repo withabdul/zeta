@@ -18,7 +18,9 @@ import {
   type ScheduledRun,
 } from "@zeta/scheduler";
 import { globTool, settingsTools } from "@zeta/tools";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 
 // The Zeta daemon (01, 06): Telegram channel, sessions, approvals, scheduler. The CLI runs on its own for now.
 
@@ -39,7 +41,14 @@ export interface DaemonOptions {
   configPath?: string;
   /** Telegram polling stopped and does not come back: the daemon cannot get messages. */
   onFatal?: (error: unknown) => void;
+  /** Stops the daemon so that its supervisor (systemd) starts it again. Undefined = no supervisor: /restart is off. */
+  restart?: () => void;
+  /** Where /restart notes the chat for the "back" message. Undefined = ~/.zeta/restart.json. */
+  restartNotePath?: string;
 }
+
+/** A "back" message goes only for a recent /restart, not for an old note. */
+const RESTART_NOTE_MAX_MS = 10 * 60_000;
 
 export class Daemon {
   readonly memory: MemoryStore;
@@ -111,7 +120,7 @@ export class Daemon {
       afterTurn: (s, ownerText, r) => {
         if (s.trust === "owner") this.writeMemory(s, ownerText, r.text);
       },
-      commands: ownerCommands(this.jobs, this.memory),
+      commands: ownerCommands(this.jobs, this.memory, o.restart ? (e) => this.restart(e) : undefined),
       log: o.log,
     });
 
@@ -136,6 +145,35 @@ export class Daemon {
     this.scheduler.start();
     this.o.log(`scheduler: ${this.jobs.count()} jobs · time zone ${this.jobs.timeZone ?? `${systemTimeZone()} (system)`}`);
     this.watchConfig();
+    await this.sayBack();
+  }
+
+  /** /restart: notes the chat, then the supervisor starts a new daemon, which says it is back there. */
+  private restart(e: InboundEvent) {
+    try {
+      writeFileSync(this.restartNotePath, JSON.stringify({ conversationId: e.conversationId, at: new Date().toISOString() }));
+    } catch (err) {
+      this.o.log(`restart note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.o.log("restart: the owner asked for it");
+    this.o.restart!();
+  }
+
+  private async sayBack() {
+    let note: { conversationId?: unknown; at?: unknown };
+    try {
+      note = JSON.parse(readFileSync(this.restartNotePath, "utf8"));
+      rmSync(this.restartNotePath, { force: true });
+    } catch {
+      return; // No note: a normal start.
+    }
+    const age = Date.now() - new Date(String(note.at)).getTime();
+    if (typeof note.conversationId !== "string" || !(age >= 0 && age < RESTART_NOTE_MAX_MS)) return;
+    await this.telegram.send(note.conversationId, { text: "Zeta is back: the restart is done." }).catch((err) => this.o.log(`back message failed: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
+  private get restartNotePath() {
+    return this.o.restartNotePath ?? join(homedir(), ".zeta", "restart.json");
   }
 
   async stop() {
@@ -260,9 +298,18 @@ export function newSession(e: InboundEvent, cwd: string, prefs: Map<string, stri
   return s;
 }
 
-/** Owner commands for the schedule and for muted notices. */
-export function ownerCommands(jobs: JobStore, memory: MemoryStore): Command[] {
+/** Owner commands for the schedule, muted notices and restart. restart undefined = no supervisor. */
+export function ownerCommands(jobs: JobStore, memory: MemoryStore, restart?: (e: InboundEvent) => void): Command[] {
   return [
+    {
+      name: "/restart",
+      help: "restart the daemon (needs the systemd service: zeta service install)",
+      run: () =>
+        restart
+          ? "Restarting. Turns that run now stop. I send a message when I am back."
+          : "Zeta does not run as a service, so nothing would start it again. On Linux, install the service with `zeta service install`.",
+      afterReply: (e) => restart?.(e),
+    },
     {
       name: "/jobs",
       help: "list the scheduled tasks; /jobs rm <id> cancels one",

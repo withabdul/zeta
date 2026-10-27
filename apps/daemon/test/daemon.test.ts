@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { InboundEvent } from "@zeta/gateway";
 import { wallClock } from "@zeta/core";
 import { MemoryStore, preferenceMap } from "@zeta/memory";
@@ -48,6 +51,28 @@ describe("Daemon", () => {
 
   test("needs the Telegram owner", () => {
     expect(() => new Daemon({ config: {}, keys: { telegram: "t" }, log, ...paths })).toThrow("no Telegram owner");
+  });
+
+  test("/restart notes the chat and stops after its reply; the next daemon says it is back there", async () => {
+    const restartNotePath = join(mkdtempSync(join(tmpdir(), "zeta-restart-")), "restart.json");
+    const make = (restart?: () => void) => {
+      const d = new Daemon({ config: { telegram: { owner: 1 } }, keys: { telegram: "t" }, log, ...paths, schedulerPath: ":memory:", restart, restartNotePath });
+      const sent: [string, string][] = [];
+      d.telegram.send = async (to, m) => void sent.push([to, m.text]);
+      return { d, sent };
+    };
+    let restarted = 0;
+    const first = make(() => restarted++);
+    first.d.manager.handle({ ...event("owner"), kind: "command", text: "/restart", conversationId: "1:t4" });
+    for (let i = 0; i < 20 && !restarted; i++) await Bun.sleep(1);
+    expect(first.sent).toEqual([["1:t4", "Restarting. Turns that run now stop. I send a message when I am back."]]);
+    expect(restarted).toBe(1);
+    expect(existsSync(restartNotePath)).toBe(true);
+
+    const next = make();
+    await (next.d as unknown as { sayBack(): Promise<void> }).sayBack();
+    expect(next.sent).toEqual([["1:t4", "Zeta is back: the restart is done."]]);
+    expect(existsSync(restartNotePath)).toBe(false);
   });
 
   test("needs the bot token", () => {
@@ -126,6 +151,11 @@ describe("ownerCommands", () => {
     expect(await run("/unmute", "memory_suggestion")).toBe("Unmuted memory_suggestion.");
     expect(mutedTypes(preferenceMap(memory)).size).toBe(0);
     expect(await run("/unmute", "memory_suggestion")).toBe("memory_suggestion is not muted.");
+  });
+
+  test("/restart with no supervisor does not stop the daemon", async () => {
+    const { run } = setup();
+    expect(await run("/restart")).toStartWith("Zeta does not run as a service");
   });
 
   test("/mute followup is refused and stores nothing", async () => {
