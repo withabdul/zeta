@@ -59,4 +59,15 @@ export class Screen {
     input?.resume();
     return /^y(es)?$/i.test(answer?.trim() ?? "");
   };
+
+  /** A yes/no question to the owner (example: frames of a video). Same prompt as an approval. */
+  ask = async (question: string): Promise<boolean> => {
+    closeTranscript();
+    const input = this.live;
+    input?.pause();
+    console.log(paint(`? ${question}`, "warn"));
+    const answer = await readLine(paint("yes? [y/N] ", "warn"));
+    input?.resume();
+    return /^y(es)?$/i.test(answer?.trim() ?? "");
+  };
 }

@@ -1,4 +1,7 @@
 import { checkTool } from "@zeta/claude-agent";
+import { mediaDayDir } from "@zeta/config";
+import { MEDIA_HINT, prepareInput } from "@zeta/core";
+import { extractFrames } from "@zeta/runner";
 import { attachMentions } from "../input/attach";
 import { liveInput, readLine } from "../input/editor";
 import { parseCommand, resultLine } from "../ui/format";
@@ -67,6 +70,12 @@ async function runTurn(app: App, prompt: string, text: string) {
     checkTool({ registry: app.registry, policy: app.policy, approve: screen.approve }, s, "Read", { file_path: path }),
   );
   attached.notes.forEach((n) => console.log(dim(n)));
+  // Before the live input line: a video question needs the normal prompt.
+  const { input, notes } = await prepareInput({ text: attached.prompt, media: attached.media }, engine.accepts, {
+    ask: screen.ask,
+    frames: (video) => extractFrames(video, mediaDayDir()),
+  });
+  notes.forEach((n) => console.log(dim(n)));
   app.turnText = false;
   app.lastCall = undefined;
   const live = (screen.live = liveInput(prompt, {
@@ -84,7 +93,7 @@ async function runTurn(app: App, prompt: string, text: string) {
     },
   }));
   app.inbox.updateStatus();
-  const r = await engine.runTurn(s, attached.prompt);
+  const r = await engine.runTurn(s, input);
   // An open transcript keeps the keys until the owner closes it.
   await screen.viewing;
   app.draft = live.close();
@@ -92,5 +101,6 @@ async function runTurn(app: App, prompt: string, text: string) {
   app.totalUsd += r.costUsd;
   if (r.text && !app.turnText) console.log(renderMarkdown(r.text));
   console.log(paint(resultLine(r, app.totalUsd, s.guarded), r.status === "done" ? "muted" : "err"));
+  if (input.media?.length && r.status !== "stopped") console.log(dim(MEDIA_HINT));
   if (r.status === "done") app.writeMemory(text, r.text);
 }

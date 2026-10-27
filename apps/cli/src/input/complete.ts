@@ -38,7 +38,7 @@ export const HELP = [
   paint("Commands:", "section"),
   ...COMMANDS.map((c) => `  ${paint(`/${c.name}${c.args ? ` ${c.args}` : ""}`.padEnd(20), "accent")}${c.detail}`),
   `${paint("Modes:", "section")} ${MODES.join(", ")}`,
-  paint("Type @ to attach a file, / for commands. Tab or Enter accepts a hint, Esc hides it.", "muted"),
+  paint("Type @ to attach a file, image or video, / for commands. Tab or Enter accepts a hint, Esc hides it.", "muted"),
   paint("Ctrl+O shows the tool calls with their full output, also while the agent works.", "muted"),
   paint("While the agent works you can type: with steer on, Enter steers; with steer off, Enter queues.", "muted"),
 ].join("\n");
