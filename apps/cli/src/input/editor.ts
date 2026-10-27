@@ -30,6 +30,17 @@ export function initialState(history: string[] = []): EditorState {
   return { buffer: "", cursor: 0, sel: 0, history, hist: history.length };
 }
 
+/**
+ * Backspace that deletes a word: Alt+Backspace (ESC DEL) and Ctrl+Backspace. Terminals send Ctrl+Backspace as
+ * BS ("\b", Windows Terminal, many others) while the Backspace key sends DEL; readline gives both the name "backspace".
+ */
+export const wordBackspace = (key: Key) => key.name === "backspace" && Boolean(key.ctrl || key.meta || key.sequence === "\b");
+
+/** Where the word before the cursor starts: spaces right before the cursor go with the word. */
+export function wordStart(buffer: string, cursor: number): number {
+  return buffer.slice(0, cursor).search(/\S*\s*$/);
+}
+
 function edited(s: EditorState, buffer: string, cursor: number, suggest?: Suggest): EditorState {
   return { ...s, buffer, cursor, list: suggest?.(buffer, cursor), sel: 0 };
 }
@@ -97,6 +108,10 @@ export function reduce(s: EditorState, str: string | undefined, key: Key, sugges
       return { state: edited(s, buffer, buffer.length, suggest) };
     case "backspace":
       if (cursor === 0) return { state: s };
+      if (wordBackspace(key)) {
+        const start = wordStart(buffer, cursor);
+        return { state: edited(s, buffer.slice(0, start) + buffer.slice(cursor), start, suggest) };
+      }
       return { state: edited(s, buffer.slice(0, cursor - 1) + buffer.slice(cursor), cursor - 1, suggest) };
     case "delete":
       return { state: edited(s, buffer.slice(0, cursor) + buffer.slice(cursor + 1), cursor, suggest) };
@@ -107,7 +122,7 @@ export function reduce(s: EditorState, str: string | undefined, key: Key, sugges
     if (key.name === "e") return { state: edited(s, buffer, buffer.length, suggest) };
     if (key.name === "u") return { state: edited(s, buffer.slice(cursor), 0, suggest) };
     if (key.name === "w") {
-      const start = buffer.slice(0, cursor).search(/\S*\s*$/);
+      const start = wordStart(buffer, cursor);
       return { state: edited(s, buffer.slice(0, start) + buffer.slice(cursor), start, suggest) };
     }
     return { state: s };

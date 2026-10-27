@@ -105,6 +105,12 @@ export class ModelState {
     this.saveEffortFor(providerId, value === "default" ? undefined : value, effort);
   }
 
+  /** The role uses the default model again. */
+  clearRole(role: OtherRole) {
+    delete this.roles[role];
+    saveConfig({ roles: this.roles });
+  }
+
   /** The saved effort of the current model, moved to a level the model supports now. */
   async restoreEffort(): Promise<Effort | undefined> {
     const wanted = this.efforts[effortKey(this.provider.id, this.engine.model)];

@@ -12,6 +12,7 @@
     "@zeta/claude-agent": "workspace:*",
     "@zeta/config": "workspace:*",
     "@zeta/core": "workspace:*",
+    "@zeta/daemon": "workspace:*",
     "@zeta/memory": "workspace:*",
     "@zeta/tools": "workspace:*"
   }
