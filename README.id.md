@@ -30,7 +30,7 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 | `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git. `settings_get` / `settings_set`: zona waktu pemilik dan *memory writer* di `~/.zeta/config.json` (perubahan butuh persetujuan) | 02 |
 | `packages/runner` | Frame video dengan ffmpeg (`extractFrames`). *Shell runner*: belum ada (tanpa *sandbox* pada versi 1) | 05, 06 |
 | `packages/evals` | Belum diisi | 08 |
-| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png` dan `@klip.mp4` melampirkan gambar atau video), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata | 02, 04, 05, 06 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png` dan `@klip.mp4` melampirkan gambar atau video), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata, input multibaris | 02, 04, 05, 06 |
 | `apps/daemon` | *Daemon* Telegram: obrolan pemilik memakai mode assistant dengan memori; pengirim yang diizinkan memakai mode chat tanpa *tool* berkas, *shell*, atau memori. *Scheduler*: job berjalan di sesi *background*, hasilnya dikirim ke obrolan pemilik; perintah pemilik `/jobs`, `/mute`, `/unmute`. Dijalankan dengan `zeta daemon` | 01, 06 |
 
 ## Perintah
@@ -54,6 +54,20 @@ zeta daemon               # daemon Telegram
 ```
 
 Tautan ini mengarah ke kode sumber sehingga setiap perubahan langsung berlaku. Untuk menghapusnya, jalankan `bun unlink` di `apps/cli`.
+
+### Input multibaris
+
+Enter mengirim pesan. Tombol berikut menambah baris baru:
+
+- Ctrl+J: di semua terminal.
+- Alt+Enter: di sebagian besar terminal. Windows Terminal memakai Alt+Enter untuk layar penuh; gunakan Ctrl+J di sana.
+- Shift+Enter: hanya jika terminal mengirimnya sebagai `ESC [13;2u`. Sebagian besar terminal mengirimnya sebagai Enter biasa. Di Windows Terminal, tambahkan ini ke `actions` di `settings.json`:
+
+  ```json
+  { "command": { "action": "sendInput", "input": "\u001b[13;2u" }, "keys": "shift+enter" }
+  ```
+
+Teks yang di-*paste* dengan beberapa baris tetap di input dan tidak terkirim: terminal harus mendukung *bracketed paste* (Windows Terminal, sebagian besar terminal Linux dan macOS). Panah atas dan bawah berpindah antarbaris; di baris pertama atau terakhir, keduanya menelusuri riwayat. Home, End, Ctrl+A, Ctrl+E, dan Ctrl+U bekerja pada baris tempat kursor berada.
 
 ### *Setup*
 

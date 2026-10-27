@@ -18,6 +18,7 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
   - CLI: `@photo.png` / `@clip.mp4` attach media after the policy check.
   - The reply after a turn with images says to send `/new`: the engine session keeps the images, and they cost tokens with each next message.
   - The `vision` role is removed.
+- Multiline input in the REPL and in the live input while the agent works: Ctrl+J, Alt+Enter and Shift+Enter (CSI u) add a new line; a bracketed paste keeps its new lines; Up and Down move between lines, then through the history.
 
 ## Next
 
@@ -26,7 +27,7 @@ Items that need paid API usage are marked **($)**.
 Priority now (owner decision 2026-10-27). These go before the other open steps; the items below keep their full lists:
 
 1. ~~Files and images~~: photos and videos are done (see Done). Documents are in item 2.
-2. **Multiline input in the REPL** (item 3): the owner writes a message with more than one line in the CLI.
+2. ~~Multiline input in the REPL~~: done (see Done).
 3. Then the other open steps, in the order of the items below.
 
 ### 1. Memory — `packages/memory` (04)
@@ -96,7 +97,6 @@ Next steps:
 
 ### 3. CLI and tools polish — `apps/cli`, `packages/tools`
 
-- Multiline input in the REPL (priority 2).
 - More tools in `packages/tools`.
 - Fixes found in daily use.
 - Code health: DRY, YAGNI, file size (owner request 2026-10-27). Candidates found on 2026-10-27; check each again before the change. No change in behavior; the tests must stay green.
