@@ -1,8 +1,8 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
-import { OutputStore, PolicyEngine, Session, ToolRegistry, type Mode } from "@zeta/core";
+import { OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, type Mode } from "@zeta/core";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
-import { globTool } from "@zeta/tools";
-import { loadConfig, loadKeys, MEMORY_PATH, saveConfig } from "@zeta/config";
+import { globTool, settingsTools } from "@zeta/tools";
+import { loadConfig, loadKeys, MEMORY_PATH, ownerTimeZone, saveConfig, watchConfig, type CliConfig, type ConfigWatch } from "@zeta/config";
 import { suggest } from "../input/complete";
 import { anthropicProvider } from "../providers/providers";
 import { renderMarkdown } from "../ui/markdown";
@@ -22,7 +22,7 @@ export class App {
   readonly tools = new ToolLog();
   readonly screen = new Screen(this.tools);
   readonly memory = new MemoryStore(MEMORY_PATH);
-  readonly registry = [globTool, ...memoryTools(this.memory)].reduce((r, t) => r.register(t), new ToolRegistry());
+  readonly registry = [globTool, ...memoryTools(this.memory), ...settingsTools()].reduce((r, t) => r.register(t), new ToolRegistry());
   readonly policy = new PolicyEngine();
   readonly engine: AgentSdkEngine;
   readonly inbox: Inbox;
@@ -40,6 +40,7 @@ export class App {
   memoryAuto: boolean;
   private memoryRuns: Promise<void> = Promise.resolve();
   private readonly cwd: string;
+  private watcher?: ConfigWatch;
 
   constructor(opts: AppOptions) {
     const config = loadConfig();
@@ -48,7 +49,14 @@ export class App {
     this.memoryAuto = config.memoryAuto ?? false;
     this.memory.decay();
     this.inbox = new Inbox(this.screen, config.steer ?? true);
+    let timeZone: string | undefined;
+    try {
+      timeZone = ownerTimeZone(config);
+    } catch (e) {
+      this.screen.show(err(`${e instanceof Error ? e.message : String(e)}; the system time zone is used`));
+    }
     this.engine = new AgentSdkEngine({
+      timeZone,
       registry: this.registry,
       policy: this.policy,
       outputs: new OutputStore(),
@@ -110,6 +118,49 @@ export class App {
   setMemoryAuto(on: boolean) {
     this.memoryAuto = on;
     saveConfig({ memoryAuto: on });
+  }
+
+  /** Applies changes of config.json while the CLI runs (settings_set, the daemon, an editor). */
+  watchConfig() {
+    try {
+      this.watcher = watchConfig({
+        onChange: (next) => {
+          for (const line of this.applyConfig(next)) this.screen.show(line);
+        },
+        onError: (error) => this.screen.show(err(`${error}; the old settings stay`)),
+      });
+    } catch (e) {
+      this.screen.show(err(`config watch: ${e instanceof Error ? e.message : String(e)}; a change of config.json needs a restart`));
+    }
+  }
+
+  closeConfigWatch() {
+    this.watcher?.close();
+  }
+
+  /**
+   * The settings the CLI takes from the file: time zone and memory writer. Model, effort and steer
+   * do not come from the file: /model and /steer own them in this CLI, and another CLI must not change them.
+   * Returns the lines to show.
+   */
+  applyConfig(next: CliConfig): string[] {
+    let timeZone: string | undefined;
+    try {
+      timeZone = ownerTimeZone(next);
+    } catch (e) {
+      return [err(`config.json: ${e instanceof Error ? e.message : String(e)}; the old time zone stays`)];
+    }
+    const lines: string[] = [];
+    if (timeZone !== this.engine.timeZone) {
+      this.engine.timeZone = timeZone;
+      lines.push(info("config", `time zone ${timeZone ?? `${systemTimeZone()} (system)`}`));
+    }
+    const auto = next.memoryAuto ?? false;
+    if (auto !== this.memoryAuto) {
+      this.memoryAuto = auto;
+      lines.push(info("config", `memory writer ${auto ? "on" : "off"}`));
+    }
+    return lines;
   }
 
   /** After memory changes (the owner or the writer), so preference binding uses the new values in this session. */

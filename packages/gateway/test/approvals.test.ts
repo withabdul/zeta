@@ -41,6 +41,14 @@ describe("Approvals", () => {
     expect(sent.at(-1)!.text).toContain("timed out");
   });
 
+  test("the request and its timeout notice get the request, so both go to its origin", async () => {
+    const to: (string | undefined)[] = [];
+    const approvals = new Approvals(async (_m, r) => void to.push(r.origin), 5);
+    expect(await approvals.request({ ...req, origin: "telegram:-100:t3:u1" })).toBe(false);
+    await Bun.sleep(0);
+    expect(to).toEqual(["telegram:-100:t3:u1", "telegram:-100:t3:u1"]);
+  });
+
   test("a request that cannot be sent is denied", async () => {
     const { approvals } = setup(1000, true);
     expect(await approvals.request(req)).toBe(false);

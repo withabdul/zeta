@@ -25,13 +25,13 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 | `packages/claude-agent` | `AgentSdkEngine`: *loop* Claude Agent SDK dengan kebijakan dan *tool* Zeta | 02 |
 | `packages/memory` | Penyimpanan SQLite (`~/.zeta/memory.db`): fakta dengan satu nilai berlaku per subjek, episode dengan FTS5, namespace. Tool `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Blok memori (profil + fakta dan episode terkait) di setiap giliran. Memory writer (model smol, mati secara bawaan), saran, tampilan `USER.md` / `MEMORY.md`, decay | 04 |
 | `packages/config` | Berkas pemilik di `~/.zeta` yang dipakai bersama oleh CLI dan *daemon*: `config.json`, `secrets/keys.json` | — |
-| `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, adaptor Telegram (grammY, hanya obrolan pribadi, daftar pengirim yang diizinkan) | 05, 06 |
-| `packages/scheduler` | Belum diisi | 06 |
-| `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git | 02 |
+| `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan) | 05, 06 |
+| `packages/scheduler` | Job di SQLite (`~/.zeta/scheduler.db`): cron (5 field, zona waktu pemilik) dan *follow-up*. Tool `schedule_task`, `list_scheduled`, `cancel_scheduled`. *Heartbeat*: kode memeriksa sumber dulu, lalu satu panggilan *router* (model smol) hanya jika ada catatan. *Interrupt policy*: jam tenang, batas pesan per jam, *digest*, dan *mute* per tipe event | 06 |
+| `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git. `settings_get` / `settings_set`: zona waktu pemilik dan *memory writer* di `~/.zeta/config.json` (perubahan butuh persetujuan) | 02 |
 | `packages/runner` | Belum diisi (*shell runner*, tanpa *sandbox* pada versi 1) | 05 |
 | `packages/evals` | Belum diisi | 08 |
-| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol, vision) di `/model` | 02, 04, 05, 06 |
-| `apps/daemon` | *Daemon* Telegram: obrolan pemilik memakai mode assistant dengan memori; pengirim yang diizinkan memakai mode chat tanpa *tool* berkas, *shell*, atau memori | 01, 06 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine`, saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol, vision) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata | 02, 04, 05, 06 |
+| `apps/daemon` | *Daemon* Telegram: obrolan pemilik memakai mode assistant dengan memori; pengirim yang diizinkan memakai mode chat tanpa *tool* berkas, *shell*, atau memori. *Scheduler*: job berjalan di sesi *background*, hasilnya dikirim ke obrolan pemilik; perintah pemilik `/jobs`, `/mute`, `/unmute`. Dijalankan dengan `zeta daemon` | 01, 06 |
 
 ## Perintah
 
@@ -40,6 +40,8 @@ bun install
 bun test
 bun run typecheck
 bun run zeta -- --mode coding-edit   # REPL; opsi: --mode, --model, --cwd
+bun run zeta setup                   # onboarding, lihat bagian Setup di bawah
+bun run daemon                       # daemon Telegram, lihat bagian Daemon Telegram di bawah
 ```
 
 ### Perintah global `zeta`
@@ -47,21 +49,73 @@ bun run zeta -- --mode coding-edit   # REPL; opsi: --mode, --model, --cwd
 ```sh
 cd apps/cli && bun link   # cukup sekali; menambahkan `zeta` ke ~/.bun/bin
 zeta --mode coding-edit   # bisa dari direktori mana saja; --cwd = direktori saat ini
+zeta setup                # onboarding
+zeta daemon               # daemon Telegram
 ```
 
 Tautan ini mengarah ke kode sumber sehingga setiap perubahan langsung berlaku. Untuk menghapusnya, jalankan `bun unlink` di `apps/cli`.
 
+### *Setup*
+
+```sh
+zeta setup             # bertanya: Full atau Minimal
+zeta setup --minimal   # login/API key, model default, memory writer
+zeta setup --full      # Minimal + peran model, steer, Telegram, scheduler
+zeta setup gateway     # hanya satu bagian; boleh lebih dari satu: zeta setup provider model
+```
+
+Bagian yang tersedia: `provider` (login/API key), `model` (model default dan *effort*), `roles` (smol dan vision), `memory`, `steer`, `gateway` (Telegram, bisa juga `telegram`), `scheduler`. Bagian selalu dijalankan dengan urutan ini. `model` dan `roles` butuh *sign-in*; jika belum ada, jalankan `zeta setup provider` dulu.
+
+Menjalankan `zeta` pertama kali tanpa `~/.zeta/config.json` juga menawarkan *setup* yang sama (boleh dilewati). Kamu bisa menjalankan `zeta setup` lagi kapan saja: nilai yang sudah tersimpan menjadi pilihan awal tiap pertanyaan, dan Ctrl+C mempertahankan apa yang sudah kamu simpan sebelumnya. *Setup* menulis `~/.zeta/config.json` dan `~/.zeta/secrets/keys.json`; kamu tetap bisa mengeditnya sendiri.
+
 ### *Daemon* Telegram
+
+`zeta setup gateway` bisa mengerjakan langkah 1 sampai 3 untukmu: ia memeriksa token bot, lalu menyimpan token dan pengaturanmu.
 
 1. Buat bot lewat [@BotFather](https://t.me/BotFather), lalu salin token-nya.
 2. Simpan token di `~/.zeta/secrets/keys.json`: `{ "telegram": "<token>" }`.
 3. Simpan user ID Telegram kamu di `~/.zeta/config.json`:
 
    ```json
-   { "telegram": { "owner": 123456789, "allow": [], "cwd": "D:/work" } }
+   { "telegram": { "owner": 123456789, "allow": [], "groups": [], "cwd": "D:/work" } }
    ```
 
-   `allow` (opsional): user ID pengirim yang diizinkan. `cwd` (opsional): folder kerja; bawaannya folder *home*.
-4. Jalankan: `bun run daemon`. Hentikan: Ctrl+C.
+   `allow` (opsional): user ID pengirim yang diizinkan. `groups` (opsional): chat ID grup tempat Zeta menjawab. `cwd` (opsional): folder kerja; bawaannya folder *home*.
+4. Jalankan: `zeta daemon` (dari repo: `bun run daemon`). Hentikan: Ctrl+C.
 
-Hanya obrolan pribadi yang dilayani. Pesan dari pengirim yang tidak dikenal tidak dibalas. Permintaan persetujuan dikirim ke obrolan pemilik; tanpa jawaban dalam 5 menit = ditolak.
+Zeta menjawab di obrolan pribadi dan di grup yang ada di `groups`. Pesan dari pengirim yang tidak dikenal tidak dibalas. Permintaan persetujuan dikirim ke obrolan atau *topic* sesi tersebut; tanpa jawaban dalam 5 menit = ditolak. Persetujuan untuk sesi pengirim yang diizinkan dikirim ke obrolan pribadi pemilik.
+
+Saat Zeta bekerja, obrolan menampilkan "typing". Balasan dikirim sebagai *rich message* Telegram: judul, daftar, tabel, dan blok kode tampil terformat.
+
+*Topic*: setiap *topic* adalah sesi tersendiri, baik di grup forum maupun di obrolan pribadi yang memakai *topic* (aktifkan *threaded mode* untuk bot di @BotFather). Balasan, notifikasi job, dan persetujuan kembali ke *topic* tempat sesi itu berada. *Digest* dikirim ke obrolan pribadi pemilik.
+
+Grup: Zeta hanya menjawab pesan yang menyebut bot (`@bot_kamu`), membalas pesan bot, atau berupa perintah (`/status`, `/status@bot_kamu`). Setiap pengirim punya sesi sendiri di setiap *topic*, jadi pengirim yang diizinkan tidak pernah memakai sesi pemilik. Pemilik punya hak penuh di grup: anggota lain bisa membaca balasannya, jadi tambahkan hanya grup yang kamu percaya. Jika bot tidak menerima *mention*, matikan *privacy mode* di @BotFather (`/setprivacy`) atau jadikan bot admin.
+
+#### *Scheduler*
+
+Minta ke Zeta di obrolan, misalnya "setiap hari kerja jam 08:00, kirim agenda saya" atau "cek deploy 30 menit lagi". Agent membuat job dengan `schedule_task`. `/jobs` menampilkan daftar job, `/jobs rm <id>` membatalkan satu job.
+
+Setiap notifikasi menyebutkan alasan pengirimannya. `/mute <type>` menghentikan notifikasi tipe itu, `/unmute <type>` menyalakannya lagi. Pengaturan opsional di `~/.zeta/config.json`:
+
+```json
+{
+  "timezone": "America/New_York",
+  "scheduler": { "quietHours": { "start": "22:00", "end": "07:00" }, "maxPerHour": 4, "digestMinutes": 60, "heartbeatMinutes": 30 }
+}
+```
+
+`timezone`: zona waktu IANA kamu, jika kamu berada di zona yang berbeda dari mesin yang menjalankan Zeta. Jam cron, jam tenang, waktu *follow-up*, dan tanggal yang dilihat agent memakai zona ini, baik di *daemon* maupun di CLI. Jika kosong, zona waktu sistem yang dipakai. *Daemon* tidak mau berjalan jika nama zonanya tidak dikenal.
+
+#### Mengubah pengaturan saat *daemon* berjalan
+
+Kamu bisa bilang ke Zeta di obrolan, misalnya "saya sekarang di New York". Zeta mengubah pengaturannya dengan `settings_set`; setiap perubahan `~/.zeta/config.json` selalu butuh persetujuanmu (tombol Approve di Telegram, pertanyaan di CLI). Kamu juga bisa mengedit berkasnya sendiri.
+
+CLI juga memantau berkas itu: `timezone` dan `memoryAuto` langsung berlaku, dan CLI menampilkan satu baris info. Model, *effort*, dan *steer* di CLI hanya diatur lewat `/model` dan `/steer`.
+
+*Daemon* memantau berkas itu dan mengirim pesan untuk setiap perubahan:
+
+- `timezone`, `scheduler`, `memoryAuto`, model, dan *effort* langsung berlaku. Zona waktu baru juga menggeser jadwal berikutnya dari setiap job cron.
+- `telegram` (pemilik, pengirim yang diizinkan, grup, folder kerja) baru berlaku setelah *restart*. Sampai saat itu, nilai lama tetap dipakai.
+- Berkas yang salah (JSON rusak, nama zona waktu tidak dikenal) tidak mengubah apa pun. Pengaturan lama tetap dipakai.
+
+Di dalam jam tenang, hanya notifikasi *urgent* yang langsung dikirim; notifikasi lain menunggu *digest*. `heartbeatMinutes: 0` mematikan *heartbeat*.

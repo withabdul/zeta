@@ -10,6 +10,7 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
 - `packages/tools`: Glob tool that reads `.gitignore` outside git repositories.
 - `packages/memory`: steps 1 and 2 of item 1 below.
 - `apps/cli`: REPL, `/model`, `/effort`, `@file` hints, markdown render, transcript (Ctrl+O), steer and queue while the agent works, global `zeta` command.
+- `zeta daemon` (Telegram daemon), `zeta setup [--full | --minimal | <section>...]` (sections: provider, model, roles, memory, steer, gateway, scheduler) and a first-launch offer: provider and key, default model, memory writer; Full adds model roles, steer, Telegram and the scheduler. Alt+Backspace and Ctrl+Backspace delete a word in the input.
 
 ## Next
 
@@ -49,11 +50,29 @@ Step 1 (done):
 - Allowed senders: chat mode, no owner memory, no file or shell tools; policy denies external and destructive tools for them.
 - `Engine.runTurn` takes an abort signal (`/stop`). Turn status `stopped`.
 
+Step 2 (done):
+- Scheduler (`packages/scheduler`): jobs in SQLite (`~/.zeta/scheduler.db`), own 5-field cron parser, follow-ups.
+- Owner time zone: `timezone` (IANA) in `~/.zeta/config.json`, default the system zone. Cron, quiet hours, `at` times of follow-ups, job lists, and the date in `<context>` (daemon and CLI) use it. Summer time: a time that comes two times runs once; a time that the clock skips runs after the gap. A due job is claimed before it runs; runs that the daemon missed become one run.
+- Tools `schedule_task`, `list_scheduled`, `cancel_scheduled` (owner sessions only). No approval (same rule as D4); a job made in guarded mode runs in guarded mode. Max 50 jobs.
+- Each job runs as a turn in a background session (`job:<id>`); a cron job keeps its session between runs.
+- Heartbeat: code checks the sources; no records = no model call. Records go to one router call (smol model): ignore, log, notify, act. Router error = all records to the digest. First source: memory suggestions that wait for review.
+- Interrupt policy: quiet hours (default 22:00 to 07:00), max 4 messages per hour, digest after 60 minutes, urgent goes always. Each notice states its reason and event type. `/mute <type>` stores `pref.notify_off.<type>` in memory; `/unmute` removes it. Follow-ups (type `followup`) cannot be muted (owner decision 2026-10-27): all follow-ups share one type, so a mute would stop later reminders too. Their notices have no mute line, and an old mute has no effect.
+- Owner commands in the session manager: `/jobs`, `/jobs rm <id>`, `/mute`, `/unmute`.
+- A change of `~/.zeta/config.json` by a tool needs owner approval (D4 exception). The daemon watches the file: `timezone`, `scheduler`, `memoryAuto`, models and efforts apply at once; `telegram` needs a restart; a bad file changes nothing. The owner gets a message for each change.
+- Tools `settings_get` / `settings_set` (`@zeta/tools`): the owner's time zone and the memory writer, values checked in code, never `telegram`. The tool names config.json in `paths`, so the approval rule applies. The CLI watches config.json too (time zone and memory writer only). The shared watcher is in `@zeta/config`.
+- `<context>` has `sender: owner | allowed-sender`; the core prompt says to address the owner as "you".
+- Telegram topics (owner decision 2026-10-27): forum groups and private chats with topics. One session per topic (conversation ID `<chat>[:t<topic>][:u<sender>]`; a private chat with no topic keeps its old ID). `Session.origin` is the session key: replies, job notices (`jobs.origin`, scheduler schema 2) and approvals go back to the topic. A digest and approvals of allowed senders go to the owner's private chat.
+- Telegram UX (2026-10-27): "typing" while a turn runs (sent again every 4 s). Model replies and notices go as rich messages (`sendRichMessage`, Markdown parsed by Telegram, max 32768 characters); a rejected rich message goes again as plain text. An image `![](url)` becomes a link, so injected text cannot make Telegram get a URL with private data (05). Approvals and command replies stay plain text.
+- Telegram groups (owner decision 2026-10-27): only groups in `telegram.groups`. Zeta answers a mention, a reply to the bot, or a command for it. Session per topic and per sender. The owner has full rights in a listed group.
+
+Not now (owner decision 2026-10-27): `/restart` from Telegram. It needs a supervisor process or a service manager.
+
 Next steps:
-- Scheduler (`packages/scheduler`): heartbeat, cron, follow-ups, interrupt policy (quiet hours, rate limit, digest).
+- More heartbeat sources and triggers (webhook, file change, calendar, email).
 - Background tasks and `/tasks` (needs subagents, 07).
 - Idle session compaction. History of the Zeta engine in SQLite (the Agent SDK keeps its own history now).
-- Markdown to Telegram format. Files and images.
+- Files and images.
+- Stream the reply while the model writes it (`sendRichMessageDraft`, private chats only). Needs partial text from the engine.
 - CLI as a client of the daemon.
 - `packages/runner`: shell runner with a clean environment, timeout and output limit. Needed for item 4, where Zeta runs shell commands itself.
 

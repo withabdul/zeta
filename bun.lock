@@ -20,6 +20,7 @@
         "@zeta/claude-agent": "workspace:*",
         "@zeta/config": "workspace:*",
         "@zeta/core": "workspace:*",
+        "@zeta/daemon": "workspace:*",
         "@zeta/memory": "workspace:*",
         "@zeta/tools": "workspace:*",
       },
@@ -33,6 +34,7 @@
         "@zeta/core": "workspace:*",
         "@zeta/gateway": "workspace:*",
         "@zeta/memory": "workspace:*",
+        "@zeta/scheduler": "workspace:*",
         "@zeta/tools": "workspace:*",
       },
     },
@@ -48,6 +50,9 @@
     "packages/config": {
       "name": "@zeta/config",
       "version": "0.0.0",
+      "dependencies": {
+        "@zeta/core": "workspace:*",
+      },
     },
     "packages/core": {
       "name": "@zeta/core",
@@ -83,11 +88,16 @@
     "packages/scheduler": {
       "name": "@zeta/scheduler",
       "version": "0.0.0",
+      "dependencies": {
+        "@zeta/core": "workspace:*",
+        "zod": "^4.6.7",
+      },
     },
     "packages/tools": {
       "name": "@zeta/tools",
       "version": "0.0.0",
       "dependencies": {
+        "@zeta/config": "workspace:*",
         "@zeta/core": "workspace:*",
         "zod": "^4.6.7",
       },

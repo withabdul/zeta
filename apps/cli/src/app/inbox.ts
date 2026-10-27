@@ -43,6 +43,11 @@ export class Inbox {
     this.updateStatus();
   }
 
+  /** Takes the saved setting without saving or showing it, for the setup that has saved it already. */
+  useSteer(on: boolean) {
+    this.steerOn = on;
+  }
+
   setSteer(on: boolean | undefined, error?: string) {
     if (error) this.screen.show(err(error));
     else if (on !== undefined) {

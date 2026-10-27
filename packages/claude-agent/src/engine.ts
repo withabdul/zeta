@@ -40,6 +40,8 @@ export interface AgentSdkEngineOptions {
   apiKey?: string;
   /** Per-turn blocks after the <context> block (memory). Same role as LoopDeps.dynamic. */
   dynamic?: (s: Session, userText: string) => ContextBlock[];
+  /** The owner's IANA time zone for the date in <context>. Undefined = the system zone. */
+  timeZone?: string;
   /** Replaces CORE_PROMPT. */
   systemPrompt?: string;
   builtinTools?: string[];
@@ -92,12 +94,15 @@ export class AgentSdkEngine implements Engine, Completer {
   model: string | undefined;
   /** The effort for the next turn. Undefined = the model default. */
   effort: EffortLevel | undefined;
+  /** The owner's IANA time zone for the next turn. Undefined = the system zone. */
+  timeZone: string | undefined;
   private apiKey: string | undefined;
   private info?: Promise<EngineInfo>;
 
   constructor(private readonly o: AgentSdkEngineOptions) {
     this.model = o.model;
     this.effort = o.effort;
+    this.timeZone = o.timeZone;
     this.apiKey = o.apiKey;
   }
 
@@ -209,7 +214,7 @@ export class AgentSdkEngine implements Engine, Completer {
     let final: TurnResult | undefined;
     try {
       // History keeps the owner's text; only the request gets the per-turn context.
-      const prompt = [contextBlock(s), dynamicBlocks(this.o.dynamic?.(s, userText) ?? []), userText].filter(Boolean).join("\n\n");
+      const prompt = [contextBlock(s, new Date(), this.timeZone), dynamicBlocks(this.o.dynamic?.(s, userText) ?? []), userText].filter(Boolean).join("\n\n");
       for await (const msg of (this.o.queryFn ?? query)({ prompt, options })) {
         this.o.onMessage?.(msg);
         final = this.handle(s, msg) ?? final;

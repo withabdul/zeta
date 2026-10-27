@@ -1,7 +1,7 @@
 import type { ApprovalRequest } from "@zeta/core";
 import type { OutboundMessage } from "./types";
 
-// Approval requests to the owner's primary channel (05). Each has a short ID and a timeout; timeout = deny.
+// Approval requests to the owner (05). Each has a short ID and a timeout; timeout = deny.
 
 export const APPROVAL_TIMEOUT_MS = 5 * 60_000;
 const ARGS_MAX_CHARS = 1500;
@@ -15,8 +15,8 @@ export class Approvals {
   private readonly pending = new Map<string, Pending>();
 
   constructor(
-    /** Sends to the owner's primary channel. */
-    private readonly send: (msg: OutboundMessage) => Promise<void>,
+    /** Sends to the owner. req tells where: req.origin is the chat or topic of the session. */
+    private readonly send: (msg: OutboundMessage, req: ApprovalRequest) => Promise<void>,
     private readonly timeoutMs = APPROVAL_TIMEOUT_MS,
   ) {}
 
@@ -27,12 +27,12 @@ export class Approvals {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         resolve(false);
-        void this.send({ text: `Approval ${id} timed out: denied.` }).catch(() => {});
+        void this.send({ text: `Approval ${id} timed out: denied.` }, req).catch(() => {});
       }, this.timeoutMs);
       this.pending.set(id, { resolve, timer });
     });
     try {
-      await this.send(approvalMessage(id, req));
+      await this.send(approvalMessage(id, req), req);
     } catch {
       this.settle(id, false);
     }

@@ -12,6 +12,8 @@ export interface ToolContext {
   prefs: ReadonlyMap<string, string>;
   /** Untrusted content is in the context (05). */
   guarded: boolean;
+  /** Where the session's replies go: a gateway session key. Undefined = the owner's primary channel. */
+  origin?: string;
 }
 
 export interface ToolOutput {

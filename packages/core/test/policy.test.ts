@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import * as z from "zod";
 import { PolicyEngine, type PolicyContext, splitShell, type ToolSpec } from "../src";
@@ -65,6 +65,18 @@ describe("always-approval actions (D4)", () => {
     expect(sh("cat .env.example")).toBe("allow");
     expect(policy.check(readFile, { path: "config/.env" }, ctx).kind).toBe("ask");
     expect(policy.check(readFile, { path: "src/app.ts" }, ctx).kind).toBe("allow");
+  });
+
+  test("a change of Zeta's settings file needs approval, also with an allow rule; a read does not", () => {
+    const writeFile: ToolSpec<{ path: string }> = { ...readFile, name: "write_file", risk: "write-local" };
+    const allowAll = new PolicyEngine([{ tool: "*", decision: "allow" }]);
+    const settings = path.join(homedir(), ".zeta", "config.json");
+    expect(allowAll.check(writeFile, { path: "~/.zeta/config.json" }, ctx)).toEqual({ kind: "ask", reason: "Zeta settings file: ~/.zeta/config.json" });
+    expect(allowAll.check(writeFile, { path: settings }, ctx).kind).toBe("ask");
+    expect(allowAll.check(readFile, { path: settings }, ctx).kind).toBe("allow");
+    expect(allowAll.check(writeFile, { path: path.join(homedir(), ".zeta", "other.json") }, ctx).kind).toBe("allow");
+    expect(allowAll.check(shell, { command: `echo {} > ${settings}` }, ctx).kind).toBe("ask");
+    expect(allowAll.check(shell, { command: "cat ~/.zeta/config.json" }, ctx).kind).toBe("ask");
   });
 
   test("secret read hidden in a chain or subshell needs approval", () => {

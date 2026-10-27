@@ -1,3 +1,4 @@
+import { checkTimeZone } from "@zeta/core";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,6 +20,24 @@ export interface CliConfig {
   memoryAuto?: boolean;
   /** Telegram channel of the daemon (06, D10). The bot token is in the keys file as "telegram". */
   telegram?: TelegramConfig;
+  /**
+   * The owner's IANA time zone, for example "America/New_York". The owner can be in another zone
+   * than the machine. Used for the agent's date, cron, quiet hours and follow-up times. Undefined = the system zone.
+   */
+  timezone?: string;
+  /** Scheduler and interrupt policy of the daemon (06). Times are on the clock of `timezone`. */
+  scheduler?: SchedulerConfig;
+}
+
+export interface SchedulerConfig {
+  /** "HH:MM". Inside the quiet hours, only urgent notices go now. Undefined = 22:00 to 07:00. */
+  quietHours?: { start: string; end: string };
+  /** Messages to the owner per hour. Undefined = 4. */
+  maxPerHour?: number;
+  /** The longest time a notice waits in the digest. Undefined = 60. */
+  digestMinutes?: number;
+  /** Minutes between heartbeats. 0 = no heartbeat. Undefined = 30. */
+  heartbeatMinutes?: number;
 }
 
 export interface TelegramConfig {
@@ -26,6 +45,11 @@ export interface TelegramConfig {
   owner: number;
   /** User IDs of allowed senders (D2). They chat without file, shell or memory tools. */
   allow?: number[];
+  /**
+   * Chat IDs of groups where Zeta answers the owner and allowed senders, only when a message
+   * mentions the bot or replies to it. Other members can read the replies. Undefined = private chats only.
+   */
+  groups?: number[];
   /** Work folder of Telegram sessions. Undefined = the home folder. */
   cwd?: string;
 }
@@ -49,14 +73,34 @@ export const CONFIG_PATH = join(homedir(), ".zeta", "config.json");
 export const MEMORY_PATH = join(homedir(), ".zeta", "memory.db");
 /** Gateway sessions of the daemon (06). */
 export const GATEWAY_PATH = join(homedir(), ".zeta", "gateway.db");
+/** Scheduled jobs and notices of the daemon (06). */
+export const SCHEDULER_PATH = join(homedir(), ".zeta", "scheduler.db");
 
 export function loadConfig(path = CONFIG_PATH): CliConfig {
   try {
-    const data = JSON.parse(readFileSync(path, "utf8"));
-    return typeof data === "object" && data !== null ? data : {};
+    return readConfig(path);
   } catch {
     return {};
   }
+}
+
+/** Like loadConfig, but a file that is not a JSON object is an error, not {}. A missing file = {}. For a reload while Zeta runs. */
+export function readConfig(path = CONFIG_PATH): CliConfig {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw e;
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error(`${path} must contain a JSON object`);
+  return data as CliConfig;
 }
 
 /** Merges the change into the file, so keys this version does not know stay. */
@@ -70,6 +114,11 @@ export function saveConfig(change: CliConfig, path = CONFIG_PATH): void {
  * The saved model and effort of a role, for a process without the /model picker (the daemon).
  * Undefined model = the provider default. An unset role uses the default role.
  */
+/** The owner's time zone from the config, checked; undefined = the system zone. Throws on a name that is not known. */
+export function ownerTimeZone(config: CliConfig): string | undefined {
+  return config.timezone === undefined ? undefined : checkTimeZone(config.timezone);
+}
+
 export function savedRole(config: CliConfig, role: "default" | "smol" | "vision"): { provider: string; model?: string; effort?: Effort } {
   const own = role === "default" ? undefined : config.roles?.[role];
   const provider = own?.provider ?? config.provider ?? "anthropic";

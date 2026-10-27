@@ -214,13 +214,22 @@ describe("prompt", () => {
     expect(CORE_PROMPT).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
-  test("context block has mode, role, date, cwd, platform, and guarded only when on", () => {
+  test("context block has mode, role, sender, date, cwd, platform, and guarded only when on", () => {
     const s = new Session("s1", "chat", "/w");
     const block = contextBlock(s, new Date(2026, 9, 25, 9, 5));
-    expect(block).toContain(`mode: chat\nmode_role: ${MODE_PROMPTS.chat}\ndate: 2026-10-25 Sun 09:05 `);
+    expect(block).toContain(`mode: chat\nmode_role: ${MODE_PROMPTS.chat}\nsender: owner\ndate: 2026-10-25 Sun 09:05 `);
+    s.trust = "allowed-sender";
+    expect(contextBlock(s)).toContain("sender: allowed-sender");
+    s.trust = "owner";
     expect(block).toContain(`cwd: /w\nplatform: ${process.platform}`);
     expect(block).not.toContain("guarded");
     s.guarded = true;
     expect(contextBlock(s)).toContain("guarded: yes");
+  });
+
+  test("the date is on the owner's clock", () => {
+    const s = new Session("s1", "chat", "/w");
+    const block = contextBlock(s, new Date("2026-10-27T03:00:00Z"), "America/New_York");
+    expect(block).toContain("date: 2026-10-26 Mon 23:00 -04:00 (America/New_York, the owner's time zone)");
   });
 });

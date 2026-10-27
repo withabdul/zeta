@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "dependencies": {
+    "@zeta/config": "workspace:*",
     "@zeta/core": "workspace:*",
     "zod": "^4.6.7"
   }
