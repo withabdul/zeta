@@ -1,5 +1,6 @@
-import type { Session, TurnResult } from "@zeta/core";
+import { MEDIA_HINT, type Session, type TurnResult, type UserInput } from "@zeta/core";
 import type { Approvals } from "./approvals";
+import type { Questions } from "./questions";
 import type { SessionStore } from "./store";
 import { sessionKey, type ChannelAdapter, type InboundEvent } from "./types";
 
@@ -9,12 +10,16 @@ export interface ManagerOptions {
   adapters: ChannelAdapter[];
   store: SessionStore;
   approvals: Approvals;
+  /** Yes/no questions to senders. Undefined = answers are ignored. */
+  questions?: Questions;
   /** A new session for the first message of a chat. */
   newSession: (e: InboundEvent) => Session;
   /** Current owner preferences for a session that loads from the store. */
   prefs?: () => Map<string, string>;
   /** Runs one turn with the engine for the session's trust level. */
-  runTurn: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>;
+  runTurn: (s: Session, input: UserInput, signal: AbortSignal) => Promise<TurnResult>;
+  /** Before the turn of a message, in queue order (media: keep, convert or remove). Undefined = the input as it is. */
+  prepare?: (e: InboundEvent, s: Session, input: UserInput) => Promise<UserInput>;
   /** After a turn that is done (memory writer). */
   afterTurn?: (s: Session, ownerText: string, r: TurnResult) => void;
   /** More commands, for the owner only. */
@@ -37,9 +42,14 @@ export interface Command {
   afterReply?(e: InboundEvent): void;
 }
 
+interface Queued {
+  e: InboundEvent;
+  input: UserInput;
+}
+
 interface Live {
   session: Session;
-  queue: string[];
+  queue: Queued[];
   /** Set while a turn runs. */
   turn?: AbortController;
 }
@@ -65,8 +75,12 @@ export class SessionManager {
   /** Never waits for a turn: a channel that handles updates in order must not block on it. */
   handle = (e: InboundEvent): void => {
     if (e.kind === "approval") return this.approval(e);
+    if (e.kind === "answer") return this.answer(e);
     if (e.kind === "command") return void this.command(e).catch((err) => this.log(`command failed: ${message(err)}`));
-    if (e.kind === "message" && e.text?.trim()) return this.enqueue(e, e.text);
+    if (e.kind !== "message") return;
+    const text = e.text?.trim() ?? "";
+    if (e.attachments?.length) return this.enqueue(e, { text, media: e.attachments });
+    if (text) return this.enqueue(e, { text: e.text! });
   };
 
   /** Sessions in memory, for the memory writer to refresh preferences. */
@@ -88,6 +102,13 @@ export class SessionManager {
     const known = this.o.approvals.resolve(e.approval.id, e.approval.ok);
     this.log(`approval ${e.approval.id}: ${known ? (e.approval.ok ? "approved" : "denied") : "unknown or expired"}`);
     if (!known) void this.reply(e, `Approval ${e.approval.id} is closed already.`);
+  }
+
+  /** Only the asked sender answers a question (Questions.resolve checks it). */
+  private answer(e: InboundEvent) {
+    if (!e.answer || !this.o.questions) return;
+    const known = this.o.questions.resolve(e.answer.id, e.answer.ok, e.sender.id);
+    this.log(`question ${e.answer.id}: ${known ? (e.answer.ok ? "yes" : "no") : "unknown, expired or not for this sender"}`);
   }
 
   private async command(e: InboundEvent) {
@@ -134,7 +155,7 @@ export class SessionManager {
     return this.reply(e, ["Commands:", ...BASE_HELP, ...extra.map((c) => `${c.name}: ${c.help}`)].join("\n"));
   }
 
-  private enqueue(e: InboundEvent, text: string) {
+  private enqueue(e: InboundEvent, input: UserInput) {
     const key = sessionKey(e);
     let l = this.live.get(key);
     if (!l) {
@@ -144,18 +165,24 @@ export class SessionManager {
       l = { session, queue: [] };
       this.live.set(key, l);
     }
-    l.queue.push(text);
+    l.queue.push({ e, input });
     if (!l.turn) void this.drain(e, key, l);
   }
 
   private async drain(e: InboundEvent, key: string, l: Live) {
     while (l.queue.length) {
-      const text = l.queue.shift()!;
+      const next = l.queue.shift()!;
       const turn = (l.turn = new AbortController());
-      const stopTyping = this.typing(e);
+      let stopTyping = () => {};
+      let sentMedia = false;
       let r: TurnResult;
       try {
-        r = await this.o.runTurn(l.session, text, turn.signal);
+        // No "typing" while a question waits for the sender's answer.
+        const input = this.o.prepare ? await this.o.prepare(next.e, l.session, next.input) : next.input;
+        sentMedia = Boolean(input.media?.length);
+        stopTyping = this.typing(e);
+        // /stop while the question waited.
+        r = turn.signal.aborted ? { status: "stopped", text: "", steps: 0, costUsd: 0 } : await this.o.runTurn(l.session, input, turn.signal);
       } catch (err) {
         r = { status: "error", text: "", steps: 0, costUsd: 0, reason: message(err) };
       } finally {
@@ -165,8 +192,11 @@ export class SessionManager {
       // /new removed the session while the turn ran: do not save it again.
       if (this.live.get(key) === l) this.o.store.save(key, l.session);
       this.log(`${key} turn ${r.status} · ${r.steps} steps · $${r.costUsd.toFixed(4)}`);
-      await this.reply(e, replyText(r), true);
-      if (r.status === "done") this.o.afterTurn?.(l.session, text, r);
+      // Images stay in the engine session and cost tokens on each next message (MEDIA_HINT).
+      const hint = sentMedia && r.status !== "stopped" ? `\n\n_${MEDIA_HINT}_` : "";
+      await this.reply(e, replyText(r) + hint, true);
+      // The memory writer gets the owner's own text, without the media notes.
+      if (r.status === "done") this.o.afterTurn?.(l.session, next.input.text, r);
     }
   }
 

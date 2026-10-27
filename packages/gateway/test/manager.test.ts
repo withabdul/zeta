@@ -1,6 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { Session, type TurnResult } from "@zeta/core";
-import { Approvals, HELP, replyText, SessionManager, SessionStore, type ChannelAdapter, type Command, type InboundEvent, type OutboundMessage } from "../src";
+import { MEDIA_HINT, Session, type Media, type TurnResult, type UserInput } from "@zeta/core";
+import {
+  Approvals,
+  HELP,
+  Questions,
+  replyText,
+  SessionManager,
+  SessionStore,
+  type ChannelAdapter,
+  type Command,
+  type InboundEvent,
+  type ManagerOptions,
+  type OutboundMessage,
+} from "../src";
 
 class FakeAdapter implements ChannelAdapter {
   readonly channel = "test";
@@ -38,11 +50,16 @@ function gate() {
   return { opened, release };
 }
 
-function setup(run?: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>, commands?: Command[]) {
+function setup(
+  run?: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>,
+  commands?: Command[],
+  more: Pick<ManagerOptions, "prepare" | "questions"> = {},
+) {
   const adapter = new FakeAdapter();
   const store = new SessionStore(":memory:");
   const approvals = new Approvals((m) => adapter.send("owner", m));
   const turns: string[] = [];
+  const inputs: UserInput[] = [];
   const after: string[] = [];
   const manager = new SessionManager({
     adapters: [adapter],
@@ -53,17 +70,19 @@ function setup(run?: (s: Session, text: string, signal: AbortSignal) => Promise<
       s.trust = e.sender.trust;
       return s;
     },
-    runTurn: async (s, text, signal) => {
-      turns.push(text);
-      return run ? run(s, text, signal) : done(`echo ${text}`);
+    runTurn: async (s, input, signal) => {
+      turns.push(input.text);
+      inputs.push(input);
+      return run ? run(s, input.text, signal) : done(`echo ${input.text}`);
     },
     afterTurn: (_s, text) => after.push(text),
     commands,
+    ...more,
   });
   const idle = async () => {
     for (let i = 0; i < 20; i++) await Bun.sleep(0);
   };
-  return { adapter, store, approvals, manager, turns, after, idle };
+  return { adapter, store, approvals, manager, turns, inputs, after, idle };
 }
 
 describe("SessionManager", () => {
@@ -173,7 +192,7 @@ describe("SessionManager", () => {
       store,
       approvals: new Approvals(async () => {}),
       newSession: () => new Session("fresh", "assistant", "/work"),
-      runTurn: async (s, text) => ((seen = s), done(text)),
+      runTurn: async (s, input) => ((seen = s), done(input.text)),
     });
     m2.handle(event());
     await idle();
@@ -229,6 +248,68 @@ describe("SessionManager", () => {
     manager.handle(event());
     await idle();
     expect(adapter.texts()[0]).toBe("Turn ended (error: boom).");
+  });
+
+  const photo: Media = { kind: "image", path: "/m/1.jpg", mime: "image/jpeg" };
+
+  test("a message with media and no text runs a turn with the media; the reply has the /new hint", async () => {
+    const { adapter, manager, inputs, idle } = setup();
+    manager.handle(event({ text: "", attachments: [photo] }));
+    await idle();
+    expect(inputs).toEqual([{ text: "", media: [photo] }]);
+    expect(adapter.texts()[0]).toBe(`echo \n\n_${MEDIA_HINT}_`);
+  });
+
+  test("no /new hint when prepare removed all media", async () => {
+    const { adapter, manager, idle } = setup(undefined, undefined, { prepare: async (_e, _s, input) => ({ text: input.text }) });
+    manager.handle(event({ text: "x", attachments: [photo] }));
+    await idle();
+    expect(adapter.texts()).toEqual(["echo x"]);
+  });
+
+  test("prepare runs before the turn; the memory writer gets the owner's own text", async () => {
+    const seen: InboundEvent[] = [];
+    const { manager, inputs, after, idle } = setup(undefined, undefined, {
+      prepare: async (e, _s, input) => (seen.push(e), { text: `${input.text}\n\n[note]` }),
+    });
+    manager.handle(event({ text: "look", attachments: [photo] }));
+    await idle();
+    expect(seen[0]!.attachments).toEqual([photo]);
+    expect(inputs).toEqual([{ text: "look\n\n[note]" }]);
+    expect(after).toEqual(["look"]);
+  });
+
+  test("no typing while a question waits; /stop then stops the turn", async () => {
+    const asked = gate();
+    let answer!: (ok: boolean) => void;
+    const { adapter, manager, turns, idle } = setup(undefined, undefined, {
+      prepare: async (_e, _s, input) => {
+        asked.release();
+        await new Promise<boolean>((r) => (answer = r));
+        return input;
+      },
+    });
+    manager.handle(event({ attachments: [photo] }));
+    await asked.opened;
+    expect(adapter.typings).toEqual([]);
+    manager.handle(event({ kind: "command", text: "/stop" }));
+    answer(true);
+    await idle();
+    expect(turns).toEqual([]);
+    expect(adapter.texts()).toContain("Stopped.");
+  });
+
+  test("an answer goes to the question; only the asked sender answers", async () => {
+    const adapter = new FakeAdapter();
+    const questions = new Questions((to, m) => adapter.send(to, m));
+    const { manager } = setup(undefined, undefined, { questions });
+    const reply = questions.request({ conversationId: "c1", senderId: "1", text: "Frames?" });
+    await Bun.sleep(0);
+    const id = adapter.sent[0]!.msg.buttons![0]!.data.split(":")[2]!;
+    manager.handle(event({ kind: "answer", sender: { id: "2", trust: "allowed-sender" }, answer: { id, ok: true } }));
+    expect(questions.size).toBe(1);
+    manager.handle(event({ kind: "answer", answer: { id, ok: true } }));
+    expect(await reply).toBe(true);
   });
 });
 
