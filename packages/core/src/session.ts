@@ -9,6 +9,8 @@ export class Session {
   trust: Trust = "owner";
   /** State of an engine that keeps its own session (Agent SDK): id to resume, cost reported so far. */
   engine: { sessionId?: string; costUsd: number } = { costUsd: 0 };
+  /** Where replies, notices and approvals of this session go: a gateway session key (06). Not stored. */
+  origin?: string;
 
   constructor(
     readonly id: string,
@@ -18,6 +20,6 @@ export class Session {
   ) {}
 
   toolContext(): ToolContext {
-    return { cwd: this.cwd, mode: this.mode, prefs: this.prefs, guarded: this.guarded };
+    return { cwd: this.cwd, mode: this.mode, prefs: this.prefs, guarded: this.guarded, origin: this.origin };
   }
 }

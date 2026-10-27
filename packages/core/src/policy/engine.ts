@@ -52,9 +52,13 @@ export class PolicyEngine {
       if (mass) return { kind: "ask", reason: `${mass}: ${part}` };
       const secrets = this.protectedRules.secretRefs(part, ctx.cwd);
       if (secrets.length) return { kind: "ask", reason: `secret file: ${secrets.join(", ")}` };
+      const owned = this.protectedRules.ownerFileRefs(part, ctx.cwd);
+      if (owned.length) return { kind: "ask", reason: `Zeta settings file: ${owned.join(", ")}` };
     }
     for (const p of spec.paths?.(args) ?? []) {
       if (this.protectedRules.isSecretPath(p, ctx.cwd)) return { kind: "ask", reason: `secret file: ${p}` };
+      // The settings hold the owner and the allowed senders (05): injected text must not change them.
+      if (spec.risk !== "read" && this.protectedRules.isOwnerFile(p, ctx.cwd)) return { kind: "ask", reason: `Zeta settings file: ${p}` };
     }
 
     // 3. Guarded mode (05).

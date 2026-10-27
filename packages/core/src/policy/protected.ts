@@ -9,6 +9,8 @@ export interface ProtectedConfig {
   deployPatterns: string[];
   secretFiles: string[];
   secretAllow: string[];
+  /** Zeta's own settings: the owner, the allowed senders, the time zone. A change needs approval; a read does not. */
+  ownerFiles: string[];
   massDeleteLimit: number;
 }
 
@@ -36,6 +38,7 @@ export const DEFAULT_PROTECTED: ProtectedConfig = {
     "~/.zeta/secrets/**",
   ],
   secretAllow: ["**/.env.example"],
+  ownerFiles: ["~/.zeta/config.json"],
   massDeleteLimit: 10,
 };
 
@@ -74,12 +77,30 @@ export class ProtectedRules {
   private readonly deploy: RegExp[];
   private readonly secret: Bun.Glob[];
   private readonly allow: Bun.Glob[];
+  private readonly owner: Bun.Glob[];
 
   constructor(readonly config: ProtectedConfig = DEFAULT_PROTECTED) {
     this.deny = config.denyPatterns.map((p) => new RegExp(p, "i"));
     this.deploy = config.deployPatterns.map((p) => new RegExp(p, "i"));
     this.secret = config.secretFiles.map((p) => new Bun.Glob(canon(expandHome(p))));
     this.allow = config.secretAllow.map((p) => new Bun.Glob(canon(expandHome(p))));
+    this.owner = config.ownerFiles.map((p) => new Bun.Glob(canon(expandHome(p))));
+  }
+
+  isOwnerFile(p: string, cwd: string): boolean {
+    const n = normalizePath(p, cwd);
+    return this.owner.some((g) => g.match(n));
+  }
+
+  /** Any word of the command that names an owner file. A command can change a file in many ways, so each reference counts. */
+  ownerFileRefs(part: string, cwd: string): string[] {
+    return this.pathWords(part).filter((w) => this.isOwnerFile(w, cwd));
+  }
+
+  private pathWords(part: string): string[] {
+    return commandWords(part)
+      .slice(1)
+      .filter((w) => !w.startsWith("-") && !/^[a-z]+:\/\//i.test(w));
   }
 
   isDenied(part: string): boolean {
@@ -97,10 +118,7 @@ export class ProtectedRules {
 
   /** Any word of the command that names a secret file. */
   secretRefs(part: string, cwd: string): string[] {
-    return commandWords(part)
-      .slice(1)
-      .filter((w) => !w.startsWith("-") && !/^[a-z]+:\/\//i.test(w))
-      .filter((w) => this.isSecretPath(w, cwd));
+    return this.pathWords(part).filter((w) => this.isSecretPath(w, cwd));
   }
 
   /** Folder delete, recursive delete, wildcard delete, delete above the limit, or bulk discard of changes. */

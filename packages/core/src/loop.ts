@@ -13,6 +13,8 @@ export interface ApprovalRequest {
   args: unknown;
   reason: string;
   guarded: boolean;
+  /** Origin of the session (Session.origin). */
+  origin?: string;
 }
 
 export interface LoopDeps {
@@ -107,6 +109,7 @@ async function executeCall(deps: LoopDeps, s: Session, call: ToolCall): Promise<
       args: parsed.args,
       reason: decision.reason,
       guarded: s.guarded,
+      origin: s.origin,
     });
     if (!ok) return toolMessage(call, `denied_by_owner: ${decision.reason}`, true);
   }
