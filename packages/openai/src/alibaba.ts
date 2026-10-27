@@ -60,5 +60,7 @@ export function alibabaKey(stored: () => string | undefined): () => string | und
 }
 
 export function alibabaProvider(o: Omit<OpenAiOptions, "baseUrl" | "name">): OpenAiProvider {
-  return new OpenAiProvider({ ...o, baseUrl: ALIBABA_BASE_URL, name: ALIBABA_NAME });
+  // No output limit: the limit counts the thinking too (xhigh on Qwen3.8 can think for 262144 tokens), so the
+  // loop's limit would cut the answer. The model's own limit applies.
+  return new OpenAiProvider({ ...o, baseUrl: ALIBABA_BASE_URL, name: ALIBABA_NAME, sendMaxTokens: false });
 }

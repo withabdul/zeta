@@ -101,6 +101,7 @@ Alibaba Model Studio:
 - Gambar: hanya Qwen3.8 Max, Qwen3.8 Flash, dan Qwen3.7 Plus yang bisa membacanya. Model lain mendapat catatan teks.
 - *Effort* (`/effort`, `/model`): dikirim sebagai `reasoning_effort`, hanya dengan level yang diterima model: Qwen3.8 Max dan Flash `low`, `medium`, `xhigh` (default `xhigh`); DeepSeek V4 Pro dan GLM-5.2 `high`, `max`; DeepSeek V4.1 Flash `low`, `high`, `max`; GLM-5.3 `low`, `high`, `max`. Alibaba tidak mendokumentasikan level untuk model lain, jadi model itu tidak punya level. "default" tidak mengirim *effort*: model memakai default-nya sendiri.
 - Biaya: Token Plan menghitung kuota bulanan, bukan dolar, jadi biaya per giliran tampil $0. Batas langkah tiap mode tetap berlaku.
+- Batas output: Zeta tidak mengirim batas, jadi model memakai batasnya sendiri. Batas itu juga menghitung *thinking*, dan *effort* tinggi bisa berpikir lama. Kalau batas memotong jawaban sebelum jawaban dimulai, giliran berakhir dengan error yang menjelaskannya; pakai *effort* yang lebih rendah.
 - Mengganti penyedia di `/model` memulai sesi baru, karena tiap *engine* menyimpan riwayat dalam bentuk berbeda.
 - Riwayat Zeta *engine* hanya ada di memori proses: setelah *daemon* restart, chat Alibaba mulai dari awal. Memori jangka panjang tetap ada.
 

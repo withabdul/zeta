@@ -12,6 +12,11 @@ export interface OpenAiOptions {
   apiKey: () => string | undefined;
   /** Provider name for error text. */
   name: string;
+  /**
+   * Send ModelRequest.maxOutputTokens as max_completion_tokens. Default true. False = the model's own limit:
+   * for thinking models the limit counts the thinking too, and a small limit leaves no room for the answer.
+   */
+  sendMaxTokens?: boolean;
   /** Time limit of one request. Undefined = 10 minutes. */
   timeoutMs?: number;
   /** Test seam. */
@@ -21,6 +26,8 @@ export interface OpenAiOptions {
 type Json = Record<string, any>;
 
 const TIMEOUT_MS = 10 * 60_000;
+
+const cutError = (name: string) => `${name}: the output limit cut the answer (the thinking counts toward the limit). Try a lower effort.`;
 
 /** The tool list in the OpenAI format. z.toJSONSchema() adds "$schema"; the APIs do not need it. */
 export function toolDefs(tools: ToolDef[]): Json[] {
@@ -138,17 +145,21 @@ export class OpenAiProvider implements Provider, Completer {
         model: req.model,
         messages: await toMessages(req.prefix.system, req.dynamic, req.history),
         ...(tools.length ? { tools } : {}),
-        max_completion_tokens: req.maxOutputTokens,
+        ...(this.o.sendMaxTokens === false ? {} : { max_completion_tokens: req.maxOutputTokens }),
         ...(req.effort ? { reasoning_effort: req.effort } : {}),
       },
       signal,
     );
     const msg = data.choices?.[0]?.message;
     if (!msg) throw new Error(`${this.o.name}: the answer has no message`);
+    const text = typeof msg.content === "string" ? msg.content : "";
+    const toolCalls = parseToolCalls(msg.tool_calls);
+    // A cut answer without text or calls would end the turn as an empty answer: make it an error that says why.
+    if (data.choices[0].finish_reason === "length" && !text.trim() && !toolCalls.length) throw new Error(cutError(this.o.name));
     const usage = data.usage ?? {};
     return {
-      text: typeof msg.content === "string" ? msg.content : "",
-      toolCalls: parseToolCalls(msg.tool_calls),
+      text,
+      toolCalls,
       ...(typeof msg.reasoning_content === "string" && msg.reasoning_content ? { reasoning: msg.reasoning_content } : {}),
       usage: {
         inputTokens: usage.prompt_tokens ?? 0,
@@ -177,6 +188,7 @@ export class OpenAiProvider implements Provider, Completer {
       ...(req.effort ? { reasoning_effort: req.effort } : {}),
     });
     const text = data.choices?.[0]?.message?.content;
+    if (data.choices?.[0]?.finish_reason === "length") throw new Error(`complete: ${cutError(this.o.name)}`);
     if (typeof text !== "string" || !text.trim()) throw new Error("complete: empty answer");
     return { data: parseJsonAnswer(text), costUsd: 0 };
   }

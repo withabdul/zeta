@@ -130,6 +130,15 @@ describe("OpenAiProvider", () => {
     });
   });
 
+  test("a cut answer: an error when nothing is left, the text when some is", async () => {
+    const cut = (message: object) => json({ choices: [{ message, finish_reason: "length" }] });
+    const { fn } = fakeFetch([cut({ content: "", reasoning_content: "long thinking" }), cut({ content: "Part of the answer" }), cut({ content: '{"a":' })]);
+    const p = provider(fn);
+    await expect(p.generate(request([{ role: "user", content: "hi" }]))).rejects.toThrow("the output limit cut the answer");
+    expect((await p.generate(request([{ role: "user", content: "hi" }]))).text).toBe("Part of the answer");
+    await expect(p.complete({ model: "m", system: "s", prompt: "p", schema: {} })).rejects.toThrow("complete: Test: the output limit cut the answer");
+  });
+
   test("an HTTP error gives the message of the API", async () => {
     const { fn } = fakeFetch([json({ error: { message: "Incorrect API key provided. ", code: "invalid_api_key" } }, 401)]);
     await expect(provider(fn).generate(request([{ role: "user", content: "hi" }]))).rejects.toThrow("Test: HTTP 401: Incorrect API key provided.");
@@ -183,11 +192,12 @@ describe("OpenAiProvider", () => {
 });
 
 describe("Alibaba", () => {
-  test("Token Plan endpoint in Singapore", async () => {
+  test("Token Plan endpoint in Singapore, without an output limit", async () => {
     const { fn, calls } = fakeFetch([json({ choices: [{ message: { content: "hi" } }] })]);
     await alibabaProvider({ apiKey: () => "k", fetchFn: fn }).generate(request([{ role: "user", content: "hi" }]));
     expect(calls[0]!.url).toBe(`${ALIBABA_BASE_URL}/chat/completions`);
     expect(ALIBABA_BASE_URL).toBe("https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1");
+    expect(calls[0]!.body.max_completion_tokens).toBeUndefined();
   });
 
   test("effort levels per model, from the API reference", () => {

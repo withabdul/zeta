@@ -31,6 +31,7 @@ Rules for `ZetaEngine`:
 - `/stop`: the signal goes into the HTTP request. A tool call that has not started gets a "skipped" result, so the history stays valid.
 - Effort: `ModelRequest.effort`, sent as `reasoning_effort`. `ZetaEngineOptions.efforts(model)` lists the levels of a model; the engine sends no other level, because the API rejects it. The default sends nothing.
 - Cost: Token Plan counts a monthly quota, so `costUsd` is 0. The step and time limits of the mode stay.
+- Output limit: Alibaba gets no `max_completion_tokens` (`sendMaxTokens: false`): the limit counts the thinking, and the loop's 4096 would cut the answer. `finish_reason: "length"` with no text and no tool calls is an error, not an empty answer.
 - History is in memory only. A daemon restart loses it (ROADMAP item 2).
 
 ## Model roles (D9)

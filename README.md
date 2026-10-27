@@ -101,6 +101,7 @@ Alibaba Model Studio:
 - Images: only Qwen3.8 Max, Qwen3.8 Flash and Qwen3.7 Plus read them. Other models get a text note.
 - Effort (`/effort`, `/model`): sent as `reasoning_effort`, only with the levels that the model takes: Qwen3.8 Max and Flash `low`, `medium`, `xhigh` (default `xhigh`); DeepSeek V4 Pro and GLM-5.2 `high`, `max`; DeepSeek V4.1 Flash `low`, `high`, `max`; GLM-5.3 `low`, `high`, `max`. Alibaba does not document levels for the other models, so they have none. "default" sends no effort: the model uses its own default.
 - Cost: Token Plan counts a monthly quota, not dollars, so the cost per turn shows $0. The step limit of each mode still applies.
+- Output limit: Zeta sends none, so the model's own limit applies. The limit counts the thinking too, and a high effort can think for a long time. If the limit cuts an answer before it starts, the turn ends with an error that says so; use a lower effort.
 - A change of the provider in `/model` starts a new session: the engines keep the history in different forms.
 - History of the Zeta engine is only in memory: after a restart of the daemon, an Alibaba chat starts again. Long-term memory stays.
 
