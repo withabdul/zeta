@@ -65,6 +65,8 @@ export interface ModelRequest {
   dynamic: ContextBlock[];
   history: Message[];
   maxOutputTokens: number;
+  /** Effort level, a value that the model supports. Undefined = the model default. */
+  effort?: string;
 }
 
 export interface Usage {

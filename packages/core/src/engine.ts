@@ -18,16 +18,20 @@ export interface Engine {
   runTurn(session: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult>;
 }
 
-export interface ZetaEngineOptions extends Omit<LoopDeps, "model" | "system" | "accepts"> {
+export interface ZetaEngineOptions extends Omit<LoopDeps, "model" | "effort" | "system" | "accepts"> {
   /** Undefined = defaultModel. */
   model?: string;
   defaultModel: string;
+  /** Undefined = the model default. */
+  effort?: string;
   /** The owner's IANA time zone for the date in <context>. Undefined = the system zone. */
   timeZone?: string;
   /** Replaces the core prompt. */
   system?: string;
   /** The media that a model reads. Undefined = none. */
   accepts?: (model: string) => MediaSupport;
+  /** The effort levels of a model. Undefined or empty = the model has none, so no effort is sent. */
+  efforts?: (model: string) => readonly string[];
   /** One-shot structured calls (memory writer, heartbeat router). */
   completer?: Completer;
 }
@@ -38,13 +42,14 @@ export class ZetaEngine implements Engine, Completer {
   readonly name = "zeta";
   /** The model for the next turn. Undefined = the default model. */
   model: string | undefined;
-  /** The effort for the next turn. No provider of this engine has effort levels yet, so it is kept, not sent. */
+  /** The effort for the next turn. Undefined = the model default. A level that the model does not have is not sent. */
   effort: string | undefined;
   /** The owner's IANA time zone for the next turn. Undefined = the system zone. */
   timeZone: string | undefined;
 
   constructor(private readonly o: ZetaEngineOptions) {
     this.model = o.model;
+    this.effort = o.effort;
     this.timeZone = o.timeZone;
   }
 
@@ -56,10 +61,16 @@ export class ZetaEngine implements Engine, Completer {
     return this.o.accepts?.(this.modelId) ?? NO_MEDIA;
   }
 
+  /** The effort to send: undefined when the model does not have it (the API rejects an unknown level). */
+  private effortFor(model: string, effort: string | undefined): string | undefined {
+    return effort && this.o.efforts?.(model).includes(effort) ? effort : undefined;
+  }
+
   runTurn(s: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult> {
     const deps: LoopDeps = {
       ...this.o,
       model: this.modelId,
+      effort: this.effortFor(this.modelId, this.effort),
       system: this.o.system ?? corePrompt(),
       accepts: this.accepts,
       // The <context> block first, then the other blocks (memory). Only the request gets them.
@@ -73,6 +84,7 @@ export class ZetaEngine implements Engine, Completer {
 
   complete(req: CompleteRequest): Promise<CompleteResult> {
     if (!this.o.completer) return Promise.reject(new Error("complete: this engine has no completer"));
-    return this.o.completer.complete({ ...req, model: req.model ?? this.o.defaultModel });
+    const model = req.model ?? this.o.defaultModel;
+    return this.o.completer.complete({ ...req, model, effort: this.effortFor(model, req.effort) });
   }
 }

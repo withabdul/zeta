@@ -17,7 +17,8 @@ describe("alibabaProvider", () => {
       if (state.kind !== "ready") throw new Error("not ready");
       expect(state.models.map((m) => m.value)).toEqual(ALIBABA_MODELS.map((m) => m.value));
       expect(state.models[0]).toMatchObject({ value: "qwen3.8-max", id: "qwen3.8-max" });
-      expect(state.models.every((m) => !m.effort?.length)).toBe(true);
+      expect(state.models[0]!.effort).toEqual(["low", "medium", "xhigh"]);
+      expect(state.models.find((m) => m.value === "qwen3.7-max")!.effort).toBeUndefined();
 
       process.env.ALIBABA_API_KEY = "env";
       expect(await p.load()).toMatchObject({ auth: "ALIBABA_API_KEY" });

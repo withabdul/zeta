@@ -200,7 +200,13 @@ describe("ZetaEngine", () => {
     const { deps, provider, session } = setup(script);
     const { model: _m, system: _s, accepts: _a, ...rest } = deps;
     const completer = new FakeCompleter([{ ok: true }]);
-    const e = new ZetaEngine({ ...rest, defaultModel: "base", completer, accepts: (m) => ({ image: m === "vision", video: false }) });
+    const e = new ZetaEngine({
+      ...rest,
+      defaultModel: "base",
+      completer,
+      accepts: (m) => ({ image: m === "vision", video: false }),
+      efforts: (m) => (m === "base" ? ["low", "high"] : []),
+    });
     return { e, provider, session, completer };
   }
 
@@ -227,5 +233,19 @@ describe("ZetaEngine", () => {
     expect(e.accepts.image).toBe(true);
     await e.complete({ system: "s", prompt: "p", schema: {} });
     expect(completer.requests[0]!.model).toBe("base");
+  });
+
+  test("an effort goes only to a model that has it", async () => {
+    const { e, provider, session, completer } = engine([{ text: "a" }, { text: "b" }, { text: "c" }]);
+    e.effort = "high";
+    await e.runTurn(session, { text: "1" });
+    e.effort = "max";
+    await e.runTurn(session, { text: "2" });
+    e.model = "other";
+    e.effort = "high";
+    await e.runTurn(session, { text: "3" });
+    expect(provider.requests.map((r) => r.effort)).toEqual(["high", undefined, undefined]);
+    await e.complete({ effort: "low", system: "s", prompt: "p", schema: {} });
+    expect(completer.requests[0]!.effort).toBe("low");
   });
 });

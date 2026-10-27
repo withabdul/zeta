@@ -139,6 +139,7 @@ export class OpenAiProvider implements Provider, Completer {
         messages: await toMessages(req.prefix.system, req.dynamic, req.history),
         ...(tools.length ? { tools } : {}),
         max_completion_tokens: req.maxOutputTokens,
+        ...(req.effort ? { reasoning_effort: req.effort } : {}),
       },
       signal,
     );
@@ -173,6 +174,7 @@ export class OpenAiProvider implements Provider, Completer {
         { role: "system", content: system },
         { role: "user", content: req.prompt },
       ],
+      ...(req.effort ? { reasoning_effort: req.effort } : {}),
     });
     const text = data.choices?.[0]?.message?.content;
     if (typeof text !== "string" || !text.trim()) throw new Error("complete: empty answer");

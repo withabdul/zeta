@@ -25,6 +25,8 @@ export interface LoopDeps {
   /** Asks the owner (05). Resolves false on deny or timeout. */
   approve: (req: ApprovalRequest) => Promise<boolean>;
   model: string;
+  /** Undefined = the model default. */
+  effort?: string;
   system: string;
   /** Per-turn blocks (memory). userText is the owner's message of the turn. */
   dynamic?: (s: Session, userText: string) => ContextBlock[];
@@ -83,6 +85,7 @@ export async function runTurn(deps: LoopDeps, s: Session, input: UserInput, sign
           dynamic: deps.dynamic?.(s, userText) ?? [],
           history: s.history,
           maxOutputTokens: deps.maxOutputTokens ?? 4096,
+          ...(deps.effort ? { effort: deps.effort } : {}),
         },
         signal,
       );

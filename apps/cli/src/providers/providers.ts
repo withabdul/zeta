@@ -133,7 +133,7 @@ export function alibabaProvider(o: { key: { value?: string }; checkKey(key: stri
       return {
         kind: "ready",
         auth,
-        models: ALIBABA_MODELS.map((m) => ({ value: m.value, label: m.label, description: m.description, id: m.value })),
+        models: ALIBABA_MODELS.map((m) => ({ value: m.value, label: m.label, description: m.description, id: m.value, effort: m.effort })),
       };
     },
 

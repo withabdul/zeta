@@ -1,7 +1,7 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
 import { OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, ZetaEngine, type Mode } from "@zeta/core";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
-import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
+import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
 import { engineTools, globTool, settingsTools } from "@zeta/tools";
 import { loadConfig, loadKeys, MEMORY_PATH, ownerTimeZone, saveConfig, watchConfig, type CliConfig, type ConfigWatch } from "@zeta/config";
 import { suggest } from "../input/complete";
@@ -102,6 +102,7 @@ export class App {
       defaultModel: ALIBABA_DEFAULT_MODEL,
       model: providerId === ALIBABA_ID ? model : undefined,
       accepts: alibabaAccepts,
+      efforts: alibabaEfforts,
       timeZone,
       // Both engines have Glob, memory and settings; the Agent SDK has its own Read, Bash and the others.
       registry: [globTool, ...memoryTools(this.memory), ...settingsTools(), ...engineTools(outputs)].reduce((r, t) => r.register(t), new ToolRegistry()),

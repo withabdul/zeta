@@ -29,6 +29,7 @@ Rules for `ZetaEngine`:
 - Progress: `onEvent` gets the text, each tool call and each result. The CLI shows them as with the Agent SDK.
 - Thinking text (`reasoning_content`) stays in the assistant message of history and goes back in the next requests: Qwen 3.8, DeepSeek, GLM and Kimi need it.
 - `/stop`: the signal goes into the HTTP request. A tool call that has not started gets a "skipped" result, so the history stays valid.
+- Effort: `ModelRequest.effort`, sent as `reasoning_effort`. `ZetaEngineOptions.efforts(model)` lists the levels of a model; the engine sends no other level, because the API rejects it. The default sends nothing.
 - Cost: Token Plan counts a monthly quota, so `costUsd` is 0. The step and time limits of the mode stay.
 - History is in memory only. A daemon restart loses it (ROADMAP item 2).
 

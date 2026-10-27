@@ -17,20 +17,28 @@ export interface AlibabaModel {
   description?: string;
   /** The model reads images. */
   vision?: boolean;
+  /**
+   * Values of `reasoning_effort` that the model takes, low to high. The API rejects other values.
+   * Undefined = not documented for the model, so Zeta sends none.
+   */
+  effort?: ("low" | "medium" | "high" | "xhigh" | "max")[];
 }
 
-/** Chat models of Token Plan (2026-10). The image, audio and video models are not chat models, so they are not here. */
+/**
+ * Chat models of Token Plan (2026-10). The image, audio and video models are not chat models, so they are not here.
+ * Effort levels from the API reference (qwen-api-via-openai-chat-completions, 2026-10-23).
+ */
 export const ALIBABA_MODELS: AlibabaModel[] = [
-  { value: "qwen3.8-max", label: "Qwen3.8 Max", description: "Most capable Qwen", vision: true },
-  { value: "qwen3.8-flash", label: "Qwen3.8 Flash", description: "Fast and low cost", vision: true },
+  { value: "qwen3.8-max", label: "Qwen3.8 Max", description: "Most capable Qwen", vision: true, effort: ["low", "medium", "xhigh"] },
+  { value: "qwen3.8-flash", label: "Qwen3.8 Flash", description: "Fast and low cost", vision: true, effort: ["low", "medium", "xhigh"] },
   { value: "qwen3.7-max", label: "Qwen3.7 Max", description: "Text only" },
   { value: "qwen3.7-plus", label: "Qwen3.7 Plus", vision: true },
   { value: "qwen3.6-plus", label: "Qwen3.6 Plus", description: "Team edition" },
   { value: "qwen3.6-flash", label: "Qwen3.6 Flash" },
-  { value: "deepseek-v4-pro", label: "DeepSeek V4 Pro" },
-  { value: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash" },
-  { value: "glm-5.3", label: "GLM-5.3" },
-  { value: "glm-5.2", label: "GLM-5.2" },
+  { value: "deepseek-v4-pro", label: "DeepSeek V4 Pro", effort: ["high", "max"] },
+  { value: "deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", effort: ["low", "high", "max"] },
+  { value: "glm-5.3", label: "GLM-5.3", effort: ["low", "high", "max"] },
+  { value: "glm-5.2", label: "GLM-5.2", effort: ["high", "max"] },
   { value: "kimi-k2.7-code", label: "Kimi K2.7 Code", description: "Team edition" },
   { value: "MiniMax-M2.5", label: "MiniMax M2.5", description: "Team edition" },
   { value: "auto", label: "Auto", description: "Token Plan picks the model" },
@@ -39,6 +47,11 @@ export const ALIBABA_MODELS: AlibabaModel[] = [
 /** The media that a Token Plan model reads. Video goes as frames (prepareInput). */
 export function alibabaAccepts(model: string): MediaSupport {
   return { image: ALIBABA_MODELS.some((m) => m.value === model && m.vision), video: false };
+}
+
+/** The effort levels of a Token Plan model; empty when none are documented. */
+export function alibabaEfforts(model: string): readonly string[] {
+  return ALIBABA_MODELS.find((m) => m.value === model)?.effort ?? [];
 }
 
 /** The key from ALIBABA_API_KEY, else the stored key. */

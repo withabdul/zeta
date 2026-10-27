@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message, ModelRequest } from "@zeta/core";
-import { ALIBABA_BASE_URL, alibabaAccepts, alibabaKey, alibabaProvider, OpenAiProvider, parseJsonAnswer, parseToolCalls, toMessages, toolDefs } from "../src";
+import { ALIBABA_BASE_URL, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider, OpenAiProvider, parseJsonAnswer, parseToolCalls, toMessages, toolDefs } from "../src";
 
 type Call = { url: string; init: RequestInit; body: any };
 
@@ -158,6 +158,17 @@ describe("OpenAiProvider", () => {
     expect(calls[0]!.body.messages[0].content).toContain('Extract.\n\nAnswer with one JSON object');
     expect(calls[0]!.body.messages[0].content).toContain('{"type":"object"}');
     expect(calls[0]!.body.tools).toBeUndefined();
+    expect(calls[0]!.body.reasoning_effort).toBeUndefined();
+  });
+
+  test("an effort goes as reasoning_effort; no effort sends none", async () => {
+    const answer = () => json({ choices: [{ message: { content: '{"a":1}' } }] });
+    const { fn, calls } = fakeFetch([answer, answer, answer]);
+    const p = provider(fn);
+    await p.generate({ ...request([{ role: "user", content: "hi" }]), effort: "low" });
+    await p.generate(request([{ role: "user", content: "hi" }]));
+    await p.complete({ model: "qwen3.8-flash", effort: "medium", system: "s", prompt: "p", schema: {} });
+    expect(calls.map((c) => c.body.reasoning_effort)).toEqual(["low", undefined, "medium"]);
   });
 
   test("checkKey: a model list or a 404 accepts the key; 401 rejects it", async () => {
@@ -177,6 +188,14 @@ describe("Alibaba", () => {
     await alibabaProvider({ apiKey: () => "k", fetchFn: fn }).generate(request([{ role: "user", content: "hi" }]));
     expect(calls[0]!.url).toBe(`${ALIBABA_BASE_URL}/chat/completions`);
     expect(ALIBABA_BASE_URL).toBe("https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1");
+  });
+
+  test("effort levels per model, from the API reference", () => {
+    expect(alibabaEfforts("qwen3.8-max")).toEqual(["low", "medium", "xhigh"]);
+    expect(alibabaEfforts("deepseek-v4-pro")).toEqual(["high", "max"]);
+    expect(alibabaEfforts("glm-5.3")).toEqual(["low", "high", "max"]);
+    expect(alibabaEfforts("qwen3.7-plus")).toEqual([]);
+    expect(alibabaEfforts("unknown")).toEqual([]);
   });
 
   test("images only for vision models", () => {

@@ -25,6 +25,7 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
   - Zeta's own tools for this engine (`packages/tools`): `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output`. Shell runner in `packages/runner` (clean environment, time limit, output limit).
   - CLI: provider choice in `zeta setup provider` and `/model`; a provider change starts a new session. Daemon: owner, guest, scheduled turns, memory writer and heartbeat router use the engine of the saved provider.
   - Owner decision: Alibaba is used for all work, also scheduled and background calls, although Token Plan allows only interactive use.
+  - Effort levels (2026-10-28): `reasoning_effort` per model, only the documented levels (Qwen3.8, DeepSeek V4, GLM-5). `ZetaEngine` sends no level that the model does not take.
 
 ## Next
 
@@ -126,7 +127,7 @@ Next steps:
 The Zeta engine runs now with Alibaba (see Done). Open:
 - Provider adapter for the Anthropic Messages API (with prompt cache breakpoints).
 - Web search tool for the Zeta engine. Owner decision 2026-10-27: compare search APIs first (Exa, Tavily, Firecrawl and others: price, free tier, quality, content extraction), then the owner chooses.
-- Effort levels for the Zeta engine (`enable_thinking`, `thinking_budget`, `reasoning_effort` differ per model family).
+- Effort for the Alibaba models without documented `reasoning_effort` levels (Qwen3.7, Qwen3.6, Kimi, MiniMax): check again when Alibaba documents them. Thinking off (`enable_thinking: false`) is not offered yet.
 - A manual test of the Alibaba provider with a Token Plan key (none yet).
 - Needs a paid API key to test.
 

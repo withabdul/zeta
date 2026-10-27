@@ -46,7 +46,7 @@ import {
   type ScheduledRun,
 } from "@zeta/scheduler";
 import { extractFrames } from "@zeta/runner";
-import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
+import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
 import { engineTools, globTool, guestTools, settingsTools } from "@zeta/tools";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -157,8 +157,9 @@ export class Daemon {
         provider: api,
         completer: api,
         defaultModel: ALIBABA_DEFAULT_MODEL,
-        model: provider === ALIBABA_ID ? model : undefined,
+        ...(provider === ALIBABA_ID ? { model, effort } : {}),
         accepts: alibabaAccepts,
+        efforts: alibabaEfforts,
         timeZone,
         policy,
         outputs,
