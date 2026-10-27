@@ -1,7 +1,8 @@
 import type { ModelRequest, ModelResponse } from "./types";
 
 export interface Provider {
-  generate(req: ModelRequest): Promise<ModelResponse>;
+  /** An abort of signal stops the request. */
+  generate(req: ModelRequest, signal?: AbortSignal): Promise<ModelResponse>;
 }
 
 /** One model call without tools that returns JSON for a schema. For small background work (memory writer). */
@@ -58,6 +59,7 @@ export class FakeProvider implements Provider {
     return {
       text: r.text ?? "",
       toolCalls: r.toolCalls ?? [],
+      ...(r.reasoning ? { reasoning: r.reasoning } : {}),
       usage: r.usage ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
       costUsd: r.costUsd ?? 0,
     };

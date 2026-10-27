@@ -1,10 +1,19 @@
-import type { AgentSdkEngine } from "@zeta/claude-agent";
 import { saveConfig, type CliConfig, type RoleModel } from "@zeta/config";
+import type { Completer, Engine } from "@zeta/core";
 import { closestEffort, effortKey, isEffort, ROLES, type Effort, type ModelRole, type Provider, type ProviderModel } from "../providers/providers";
 import type { Current } from "../views/model-picker";
 import { dim, info } from "./screen";
 
 type OtherRole = Exclude<ModelRole, "default">;
+
+/** What the CLI needs of an engine: AgentSdkEngine (Anthropic) or ZetaEngine (Alibaba). */
+export type CliEngine = Engine &
+  Completer & {
+    /** Undefined = the provider default. */
+    model: string | undefined;
+    effort: string | undefined;
+    timeZone: string | undefined;
+  };
 
 /** The provider, model and effort that the engine runs with, and the models of the other roles. */
 export class ModelState {
@@ -16,16 +25,28 @@ export class ModelState {
   readonly efforts: Record<string, Effort>;
   /** Model of smol. A missing role uses the default model. */
   readonly roles: Partial<Record<OtherRole, RoleModel>>;
-  private readonly engine: AgentSdkEngine;
   private hintsLoading: Promise<unknown> | undefined;
 
-  constructor(engine: AgentSdkEngine, providers: Provider[], config: CliConfig) {
-    this.engine = engine;
+  /**
+   * engineOf gives the engine of a provider. onSwitch runs after a change of the default provider:
+   * the engines keep history in different forms, so the session starts again.
+   */
+  constructor(
+    readonly engineOf: (providerId: string) => CliEngine,
+    providers: Provider[],
+    config: CliConfig,
+    private readonly onSwitch: () => void = () => {},
+  ) {
     this.providers = providers;
     this.provider = providers.find((p) => p.id === config.provider) ?? providers[0]!;
     this.efforts = Object.fromEntries(Object.entries(config.efforts ?? {}).filter(([, v]) => isEffort(v))) as Record<string, Effort>;
     this.roles = { ...config.roles };
-    engine.effort = this.efforts[effortKey(this.provider.id, engine.model)];
+    this.engine.effort = this.efforts[effortKey(this.provider.id, this.engine.model)];
+  }
+
+  /** The engine of the default provider. */
+  get engine(): CliEngine {
+    return this.engineOf(this.provider.id);
   }
 
   async load(): Promise<ProviderModel[]> {
@@ -50,10 +71,16 @@ export class ModelState {
     return list.find((m) => m.value === this.name() || m.id === this.name());
   }
 
+  /** The effort of the engine of the default model. */
+  effort(): Effort | undefined {
+    const e = this.engine.effort;
+    return e && isEffort(e) ? e : undefined;
+  }
+
   /** The model a role runs with. Undefined model = the provider default. An unset role uses the default role. */
   role(role: ModelRole): { provider: string; model: string | undefined; effort: Effort | undefined } {
     const own = role === "default" ? undefined : this.roles[role];
-    if (!own) return { provider: this.provider.id, model: this.engine.model, effort: this.engine.effort };
+    if (!own) return { provider: this.provider.id, model: this.engine.model, effort: this.effort() };
     const model = own.model === "default" ? undefined : own.model;
     return { provider: own.provider, model, effort: this.efforts[effortKey(own.provider, model)] };
   }
@@ -89,9 +116,16 @@ export class ModelState {
 
   /** "default" means no model option, so the provider picks. */
   set(value: string, providerId = this.provider.id) {
+    const before = this.provider;
     this.provider = this.providers.find((p) => p.id === providerId) ?? this.provider;
     this.engine.model = value === "default" ? undefined : value;
     saveConfig({ provider: this.provider.id, model: this.engine.model });
+    if (this.provider !== before) {
+      this.engine.effort = this.efforts[effortKey(this.provider.id, this.engine.model)];
+      this.models = [];
+      this.resetHints();
+      this.onSwitch();
+    }
   }
 
   /** Sets the model of a role. The default role is the engine's model. */

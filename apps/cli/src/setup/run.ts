@@ -31,6 +31,7 @@ export async function setupCommand(app: App, o: { mode?: SetupMode; sections?: r
     const lines = await runSetup(mode, {
       ask,
       provider: app.models.provider,
+      providers: app.models.providers,
       config: loadConfig(),
       keys: loadKeys(),
       setRole: (role, value, provider, effort) => app.models.setRole(role, value, provider, effort),

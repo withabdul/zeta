@@ -21,16 +21,17 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 
 | Path | Status | Doc |
 | :--- | :--- | :--- |
-| `packages/core` | Engine interface, Zeta loop, provider interface, tool registry, policy engine, output windowing. Media input: `UserInput` (text + images and videos), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
+| `packages/core` | Engine interface, Zeta loop and `ZetaEngine`, provider interface, Zeta system prompt, tool registry, policy engine, output windowing. Media input: `UserInput` (text + images and videos), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: Claude Agent SDK loop with Zeta policy and tools | 02 |
+| `packages/openai` | `OpenAiProvider`: provider for OpenAI-compatible Chat Completions APIs (tool calls, images, thinking text, JSON for the memory writer). Alibaba Model Studio Token Plan: endpoint, models | 02 |
 | `packages/memory` | SQLite store (`~/.zeta/memory.db`): facts with one current value per subject, episodes with FTS5, namespaces. Tools `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Memory block (profile + related facts and episodes) per turn. Memory writer (smol model, off by default), suggestions, `USER.md` / `MEMORY.md` views, decay | 04 |
 | `packages/config` | Owner files in `~/.zeta` that the CLI and the daemon share: `config.json`, `secrets/keys.json` | — |
 | `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, yes/no questions to the sender, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist, photos and videos) | 05, 06 |
 | `packages/scheduler` | Jobs in SQLite (`~/.zeta/scheduler.db`): cron (5 fields, owner's time zone) and follow-ups. Tools `schedule_task`, `list_scheduled`, `cancel_scheduled`. Heartbeat: code checks the sources, then one router call (smol model) only when there are records. Interrupt policy: quiet hours, max messages per hour, digest, mute per event type | 06 |
-| `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone and the memory writer in `~/.zeta/config.json` (a change needs approval) | 02 |
-| `packages/runner` | Video frames with ffmpeg (`extractFrames`). Shell runner: not yet (no sandbox in v1) | 05, 06 |
+| `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone and the memory writer in `~/.zeta/config.json` (a change needs approval). Tools of the Zeta engine: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
+| `packages/runner` | Video frames with ffmpeg (`extractFrames`). Shell runner for `Bash`: clean environment (no API keys), time limit, output limit. No sandbox in v1 | 05, 06 |
 | `packages/evals` | Placeholder | 08 |
-| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png` and `@clip.mp4` attach an image or a video), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
+| `apps/cli` | Minimal REPL: `AgentSdkEngine` (Anthropic) or `ZetaEngine` (Alibaba), live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png` and `@clip.mp4` attach an image or a video), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
 | `apps/daemon` | Telegram daemon: owner chats in assistant mode with memory; allowed senders in chat mode without file, shell or memory tools. Scheduler: jobs run in background sessions, results go to the owner's chat; owner commands `/jobs`, `/mute`, `/unmute`. Starts with `zeta daemon` | 01, 06 |
 
 ## Commands
@@ -80,7 +81,27 @@ zeta setup gateway     # only one section; you can name more: zeta setup provide
 
 Sections: `provider` (sign-in), `model` (default model and effort), `roles` (smol), `memory`, `steer`, `gateway` (Telegram, also `telegram`), `scheduler`. Sections always run in this order. `model` and `roles` need a sign-in; if there is none, run `zeta setup provider` first.
 
+The `provider` section asks which provider to use, then its sign-in.
+
 The first `zeta` run without `~/.zeta/config.json` offers the same setup (you can skip it). Run `zeta setup` again at any time: the saved values are the first choice of each question, and Ctrl+C keeps what you saved before. Setup writes `~/.zeta/config.json` and `~/.zeta/secrets/keys.json`; you can still edit them yourself.
+
+### Providers
+
+| Provider | Engine | Sign-in | Models |
+| :--- | :--- | :--- | :--- |
+| Anthropic | `AgentSdkEngine` (Claude Agent SDK) | Claude Code login, `ANTHROPIC_API_KEY`, or a stored key | From the Agent SDK |
+| Alibaba Model Studio | `ZetaEngine` (Zeta's own loop) | `ALIBABA_API_KEY`, or a stored key | Fixed Token Plan list: Qwen3.8 Max (default), Qwen3.8 Flash, Qwen3.7, DeepSeek V4, GLM-5, and others |
+
+Alibaba Model Studio:
+
+- Only **Token Plan** (Personal or Team), international. Token Plan has one region, Singapore: `https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1` (OpenAI-compatible API).
+- Get the key in the Model Studio console: Token Plan → My Subscription. A Token Plan key starts with `sk-sp-`. A pay-as-you-go key or a Coding Plan key does not work on this endpoint.
+- Alibaba allows Token Plan only for interactive use in coding and agent tools. Scheduled jobs, the heartbeat and the memory writer are calls without the owner. If you use Alibaba for them, that is your decision.
+- The Zeta engine uses Zeta's own tools: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash` (PowerShell on Windows, bash elsewhere, without Zeta's API keys), `WebFetch` and `read_output`. There is no web search yet.
+- Images: only Qwen3.8 Max, Qwen3.8 Flash and Qwen3.7 Plus read them. Other models get a text note. No effort levels.
+- Cost: Token Plan counts a monthly quota, not dollars, so the cost per turn shows $0. The step limit of each mode still applies.
+- A change of the provider in `/model` starts a new session: the engines keep the history in different forms.
+- History of the Zeta engine is only in memory: after a restart of the daemon, an Alibaba chat starts again. Long-term memory stays.
 
 ### Telegram daemon
 

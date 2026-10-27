@@ -10,6 +10,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   limitsFor,
+  STEER_NOTE,
   type ApprovalRequest,
   type CompleteRequest,
   type CompleteResult,
@@ -76,10 +77,7 @@ export function steerHook(take: () => string[], s: Session): HookCallback {
     const texts = take();
     if (!texts.length) return {};
     for (const content of texts) s.history.push({ role: "user", content });
-    const additionalContext = [
-      "The owner sent this message while you worked. Read it now and change your work if it asks you to:",
-      ...texts,
-    ].join("\n\n");
+    const additionalContext = [STEER_NOTE, ...texts].join("\n\n");
     return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } };
   };
 }

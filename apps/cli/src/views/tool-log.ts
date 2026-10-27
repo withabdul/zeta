@@ -1,4 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { TurnEvent } from "@zeta/core";
 import { short } from "../ui/format";
 import { paint } from "../ui/theme";
 
@@ -104,6 +105,24 @@ export class ToolLog {
     }
     if (events.some((e) => e.kind !== "text")) this.listeners.forEach((fn) => fn());
     return events;
+  }
+
+  /** The same for an event of the Zeta engine. */
+  record(e: TurnEvent): LogEvent[] {
+    if (e.kind === "text") return [{ kind: "text", text: e.text }];
+    if (e.kind === "call") {
+      const call: ToolCall = { id: e.call.id, name: e.call.name, input: e.call.args };
+      this.calls.push(call);
+      this.byId.set(call.id, call);
+      this.listeners.forEach((fn) => fn());
+      return [{ kind: "call", call }];
+    }
+    const call = this.byId.get(e.call.id);
+    if (!call) return [];
+    call.output = e.output;
+    call.error = e.isError;
+    this.listeners.forEach((fn) => fn());
+    return [{ kind: "result", call }];
   }
 
   /** Calls that have no result yet. */

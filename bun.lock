@@ -22,6 +22,7 @@
         "@zeta/core": "workspace:*",
         "@zeta/daemon": "workspace:*",
         "@zeta/memory": "workspace:*",
+        "@zeta/openai": "workspace:*",
         "@zeta/runner": "workspace:*",
         "@zeta/tools": "workspace:*",
       },
@@ -35,6 +36,7 @@
         "@zeta/core": "workspace:*",
         "@zeta/gateway": "workspace:*",
         "@zeta/memory": "workspace:*",
+        "@zeta/openai": "workspace:*",
         "@zeta/runner": "workspace:*",
         "@zeta/scheduler": "workspace:*",
         "@zeta/tools": "workspace:*",
@@ -83,6 +85,13 @@
         "zod": "^4.6.7",
       },
     },
+    "packages/openai": {
+      "name": "@zeta/openai",
+      "version": "0.0.0",
+      "dependencies": {
+        "@zeta/core": "workspace:*",
+      },
+    },
     "packages/runner": {
       "name": "@zeta/runner",
       "version": "0.0.0",
@@ -104,6 +113,7 @@
       "dependencies": {
         "@zeta/config": "workspace:*",
         "@zeta/core": "workspace:*",
+        "@zeta/runner": "workspace:*",
         "zod": "^4.6.7",
       },
     },
@@ -160,6 +170,8 @@
     "@zeta/gateway": ["@zeta/gateway@workspace:packages/gateway"],
 
     "@zeta/memory": ["@zeta/memory@workspace:packages/memory"],
+
+    "@zeta/openai": ["@zeta/openai@workspace:packages/openai"],
 
     "@zeta/runner": ["@zeta/runner@workspace:packages/runner"],
 

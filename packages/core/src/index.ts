@@ -9,6 +9,7 @@ export * from "./loop";
 export * from "./engine";
 export * from "./media";
 export * from "./zone";
+export * from "./prompt";
 export * from "./policy/engine";
 export * from "./policy/protected";
 export * from "./policy/shell";

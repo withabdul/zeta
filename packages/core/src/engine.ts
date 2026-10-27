@@ -1,4 +1,6 @@
 import { runTurn, type LoopDeps, type TurnResult } from "./loop";
+import { contextLines, corePrompt } from "./prompt";
+import type { CompleteRequest, CompleteResult, Completer } from "./provider";
 import type { Session } from "./session";
 import type { MediaSupport, UserInput } from "./types";
 
@@ -16,16 +18,61 @@ export interface Engine {
   runTurn(session: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult>;
 }
 
-export class ZetaEngine implements Engine {
-  readonly name = "zeta";
-  readonly accepts: MediaSupport;
+export interface ZetaEngineOptions extends Omit<LoopDeps, "model" | "system" | "accepts"> {
+  /** Undefined = defaultModel. */
+  model?: string;
+  defaultModel: string;
+  /** The owner's IANA time zone for the date in <context>. Undefined = the system zone. */
+  timeZone?: string;
+  /** Replaces the core prompt. */
+  system?: string;
+  /** The media that a model reads. Undefined = none. */
+  accepts?: (model: string) => MediaSupport;
+  /** One-shot structured calls (memory writer, heartbeat router). */
+  completer?: Completer;
+}
 
-  constructor(private readonly deps: LoopDeps) {
-    // No provider adapter sends media yet (item 4 of the roadmap).
-    this.accepts = deps.accepts ?? { image: false, video: false };
+const NO_MEDIA: MediaSupport = { image: false, video: false };
+
+export class ZetaEngine implements Engine, Completer {
+  readonly name = "zeta";
+  /** The model for the next turn. Undefined = the default model. */
+  model: string | undefined;
+  /** The effort for the next turn. No provider of this engine has effort levels yet, so it is kept, not sent. */
+  effort: string | undefined;
+  /** The owner's IANA time zone for the next turn. Undefined = the system zone. */
+  timeZone: string | undefined;
+
+  constructor(private readonly o: ZetaEngineOptions) {
+    this.model = o.model;
+    this.timeZone = o.timeZone;
   }
 
-  runTurn(session: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult> {
-    return runTurn(this.deps, session, input, signal);
+  private get modelId() {
+    return this.model ?? this.o.defaultModel;
+  }
+
+  get accepts(): MediaSupport {
+    return this.o.accepts?.(this.modelId) ?? NO_MEDIA;
+  }
+
+  runTurn(s: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult> {
+    const deps: LoopDeps = {
+      ...this.o,
+      model: this.modelId,
+      system: this.o.system ?? corePrompt(),
+      accepts: this.accepts,
+      // The <context> block first, then the other blocks (memory). Only the request gets them.
+      dynamic: (session, userText) => [
+        { label: "context", text: contextLines(session, new Date(), this.timeZone) },
+        ...(this.o.dynamic?.(session, userText) ?? []),
+      ],
+    };
+    return runTurn(deps, s, input, signal);
+  }
+
+  complete(req: CompleteRequest): Promise<CompleteResult> {
+    if (!this.o.completer) return Promise.reject(new Error("complete: this engine has no completer"));
+    return this.o.completer.complete({ ...req, model: req.model ?? this.o.defaultModel });
   }
 }

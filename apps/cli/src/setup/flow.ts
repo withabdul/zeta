@@ -10,7 +10,9 @@ export type TelegramCheck = { username: string } | { error: string };
 
 export interface SetupDeps {
   ask: Prompter;
+  /** The provider of the default model now. The provider step can choose another one of providers. */
   provider: Provider;
+  providers?: Provider[];
   /** The settings now, for the first choice of each question. */
   config: CliConfig;
   keys: Record<string, string>;
@@ -52,7 +54,9 @@ export const MODE_SECTIONS: Record<SetupMode, readonly SetupSection[]> = {
 export const SECTION_ALIASES: Record<string, SetupSection> = { telegram: "gateway" };
 
 /** Runs a mode or some sections, always in the order of SECTIONS. Returns the lines for the summary. */
-export async function runSetup(what: SetupMode | readonly SetupSection[], d: SetupDeps): Promise<string[]> {
+export async function runSetup(what: SetupMode | readonly SetupSection[], deps: SetupDeps): Promise<string[]> {
+  // The provider step can change d.provider for the next steps.
+  const d = { ...deps };
   const wanted = new Set(typeof what === "string" ? MODE_SECTIONS[what] : what);
   const out: string[] = [];
   let models: ProviderModel[] | undefined;
@@ -88,7 +92,12 @@ export async function runSetup(what: SetupMode | readonly SetupSection[], d: Set
 }
 
 async function stepProvider(d: SetupDeps, out: string[]): Promise<ProviderModel[]> {
-  const { ask, provider } = d;
+  const { ask } = d;
+  if (d.providers && d.providers.length > 1) {
+    const options = d.providers.map((p) => ({ value: p, label: p.name }));
+    d.provider = await ask.select("Model provider", options, Math.max(0, d.providers.indexOf(d.provider)));
+  }
+  const provider = d.provider;
   const load = (): Promise<ProviderState> => provider.load().catch((): ProviderState => ({ kind: "no-key" }));
   const modelsOf = (s: ProviderState) => (s.kind === "ready" ? s.models : []);
   const state = await load();

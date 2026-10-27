@@ -19,6 +19,12 @@ Status date: 2026-10-27. Design: [architectures/](architectures/README.md).
   - The reply after a turn with images says to send `/new`: the engine session keeps the images, and they cost tokens with each next message.
   - The `vision` role is removed.
 - Multiline input in the REPL and in the live input while the agent works: Ctrl+J, Alt+Enter and Shift+Enter (CSI u) add a new line; a bracketed paste keeps its new lines; Up and Down move between lines, then through the history.
+- Alibaba Model Studio provider (owner decision 2026-10-27; README "Providers"):
+  - Token Plan only, Singapore, OpenAI-compatible API, key `ALIBABA_API_KEY` or `keys.json` "alibaba". Fixed model list (the endpoint has no model list for these keys). Default `qwen3.8-max`.
+  - Runs on the Zeta engine, not on Claude Code: `packages/openai` (`OpenAiProvider`: tool calls, images as data URLs, `reasoning_content` sent back, JSON answers for `complete`). `ZetaEngine` has the core prompt (now in `@zeta/core`), the `<context>` block, steer, progress events, `/stop` and `complete`.
+  - Zeta's own tools for this engine (`packages/tools`): `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output`. Shell runner in `packages/runner` (clean environment, time limit, output limit).
+  - CLI: provider choice in `zeta setup provider` and `/model`; a provider change starts a new session. Daemon: owner, guest, scheduled turns, memory writer and heartbeat router use the engine of the saved provider.
+  - Owner decision: Alibaba is used for all work, also scheduled and background calls, although Token Plan allows only interactive use.
 
 ## Next
 
@@ -93,7 +99,7 @@ Next steps:
 - Files larger than 20 MB: a local Bot API server (up to 2 GB). The owner runs `telegram-bot-api` with an `api_id` / `api_hash`; Zeta gets a config value for its URL.
 - Stream the reply while the model writes it (`sendRichMessageDraft`, private chats only). Needs partial text from the engine.
 - CLI as a client of the daemon.
-- `packages/runner`: shell runner with a clean environment, timeout and output limit. Needed for item 4, where Zeta runs shell commands itself.
+- History of the Zeta engine in SQLite, so an Alibaba chat continues after a daemon restart (the Agent SDK keeps its own history). Owner wants to discuss session management next (2026-10-27).
 
 ### 3. CLI and tools polish — `apps/cli`, `packages/tools`
 
@@ -117,10 +123,67 @@ Next steps:
 
 ### 4. Second engine — Zeta loop over the Messages API (02, D11) **($)**
 
-- Provider adapter for the Messages API.
+The Zeta engine runs now with Alibaba (see Done). Open:
+- Provider adapter for the Anthropic Messages API (with prompt cache breakpoints).
+- Web search tool for the Zeta engine. Owner decision 2026-10-27: compare search APIs first (Exa, Tavily, Firecrawl and others: price, free tier, quality, content extraction), then the owner chooses.
+- Effort levels for the Zeta engine (`enable_thinking`, `thinking_budget`, `reasoning_effort` differ per model family).
+- A manual test of the Alibaba provider with a Token Plan key (none yet).
 - Needs a paid API key to test.
 
-### 5. Eval harness — `packages/evals` (08) **($)**
+### 5. Skills, skill learning and `/journey` — `packages/skills`, `apps/cli` (04, 07)
+
+Owner decision 2026-10-27. Before the eval harness. `/journey` shows what Zeta learned over time (like `/journey` in Hermes). CLI only.
+
+Step 1: `/journey` for memory (no model call):
+- Data from `packages/memory`: facts by `valid_from` and `source`, episodes by date.
+- Header: counts of facts and episodes. Timeline: one line for each day with new items, the busiest day, and today.
+- List of items: subject or episode title, kind, date.
+- Stats: totals, busiest day.
+
+Step 2: skills loader (07):
+- Skill folders with `SKILL.md` in `~/.zeta/skills/`. Index (name + one line) in the cached prefix, frozen for each session.
+- Tool `load_skill(name)`. Third-party skills are `untrusted` (05).
+
+Step 3: skill learning (07):
+- After a successful task with many steps, the memory writer (smol model) makes a draft `SKILL.md` from the session history. No turn traces yet (item 7).
+- Drafts are not in the index. The owner approves or rejects them (`/skills review`). Drafts from guarded mode are marked.
+- No no-regression gate yet: it needs the eval harness (08).
+
+Step 4: `/journey` with skills:
+- Skills by date and category, with status (draft, approved, rejected).
+- Links between skills and memory items (a skill draft keeps the facts and episodes of its session).
+
+### 6. Subagents and agent lineage — `packages/agents` (07, 09)
+
+Owner decision 2026-10-27. After skills, before the eval harness. This item gives success criteria 2–4 of 00: Zeta orchestrates, creates agents, and runs agents alone or under a parent.
+
+Step 0: check (no code):
+- Check with Context7 how the Claude Agent SDK runs a session: one OS process per session or not. 09 needs all persistent agents in the one daemon (idle RAM < 500 MB). If each agent needs its own process, record the RAM cost and ask the owner before step 3.
+- Check if the Agent SDK has its own subagents that Zeta can use, and how they fit the policy engine.
+
+Step 1: ephemeral subagents (07):
+- Tool `spawn_subagent(role, task, returnSchema?, budget?)`. Roles: explorer, researcher, reader, planner. Each role has a fixed tool set.
+- The child gets the system core, the role prompt and the task only: no persona, no profile, no parent history.
+- Result max 400 tokens or `returnSchema`. Depth 2, max 4 concurrent children.
+- The child inherits guarded mode. A child that reads untrusted content puts the parent in guarded mode.
+
+Step 2: work that waits for subagents:
+- Memory deep read tier (item 1).
+- Background tasks and `/tasks` (item 2).
+- Roles editor and evaluator (07), each with an on/off flag (principle 9).
+
+Step 3: persistent agents (09):
+- `agents` table in SQLite and `~/.zeta/agents/<name>/` (`agent.yaml`, `SOUL.md`, `skills/`, `tasks/`).
+- Tool `create_agent` (mothers only). Code checks: caps ⊆ creator caps, budget carved from the creator, depth ≤ 10 (D7), live agents ≤ 10 (D3). No approval; the owner gets a notice (D4).
+- Memory namespace per agent. Owner profile read-only for all agents (D5). `share_facts`.
+- Owner commands: `/agents`, `/agent <name>`, `/agent pause | retire | caps | budget`.
+
+Step 4: permissions and messages (09):
+- `request_permission`: code check first, then the parent decides; guarded mode or a missing cap goes to the owner. Scope and expiry (default 7 days, or lifetime, D6). Revoke cascades.
+- Mailbox in SQLite: `InboundEvent` with `kind: "agent_message"`, trust label `agent:<id>`. Guarded mode passes with messages.
+- Independent mode: own schedule and own Telegram topic with the owner.
+
+### 7. Eval harness — `packages/evals` (08) **($)**
 
 Last item. Reason: no funding yet for eval runs. One experiment can need 180 runs (30 tasks × 3 runs × 2 variants).
 

@@ -1,14 +1,15 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
-import { OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, type Mode } from "@zeta/core";
+import { OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, ZetaEngine, type Mode } from "@zeta/core";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
-import { globTool, settingsTools } from "@zeta/tools";
+import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
+import { engineTools, globTool, settingsTools } from "@zeta/tools";
 import { loadConfig, loadKeys, MEMORY_PATH, ownerTimeZone, saveConfig, watchConfig, type CliConfig, type ConfigWatch } from "@zeta/config";
 import { suggest } from "../input/complete";
-import { anthropicProvider } from "../providers/providers";
+import { alibabaProvider, anthropicProvider } from "../providers/providers";
 import { renderMarkdown } from "../ui/markdown";
-import { callLine, doneLine, ToolLog } from "../views/tool-log";
+import { callLine, doneLine, ToolLog, type LogEvent } from "../views/tool-log";
 import { Inbox } from "./inbox";
-import { ModelState } from "./model-state";
+import { ModelState, type CliEngine } from "./model-state";
 import { err, info, Screen } from "./screen";
 
 export interface AppOptions {
@@ -24,7 +25,10 @@ export class App {
   readonly memory = new MemoryStore(MEMORY_PATH);
   readonly registry = [globTool, ...memoryTools(this.memory), ...settingsTools()].reduce((r, t) => r.register(t), new ToolRegistry());
   readonly policy = new PolicyEngine();
-  readonly engine: AgentSdkEngine;
+  /** Anthropic: the Agent SDK runs Read, Bash and the other built-in tools itself. */
+  readonly sdk: AgentSdkEngine;
+  /** Alibaba: the Zeta loop, with Zeta's own file, shell and web tools. */
+  readonly zeta: ZetaEngine;
   readonly inbox: Inbox;
   readonly models: ModelState;
   session: Session;
@@ -55,39 +59,75 @@ export class App {
     } catch (e) {
       this.screen.show(err(`${e instanceof Error ? e.message : String(e)}; the system time zone is used`));
     }
-    this.engine = new AgentSdkEngine({
+    const dynamic = (_s: Session, userText: string) => {
+      const block = memoryBlock(this.memory, userText);
+      return block ? [block] : [];
+    };
+    const show = (events: LogEvent[]) => {
+      for (const e of events) {
+        if (e.kind === "text") {
+          this.turnText = true;
+          this.lastCall = undefined;
+          this.screen.show(renderMarkdown(e.text));
+        } else if (e.kind === "call") {
+          this.lastCall = e.call.id;
+          this.screen.show(callLine(e.call));
+        } else {
+          this.screen.show(doneLine(e.call, e.call.id !== this.lastCall));
+          this.lastCall = undefined;
+        }
+      }
+    };
+    // The model from the command line or the config goes to the engine of the saved provider only.
+    const providerId = config.provider ?? "anthropic";
+    const model = opts.model ?? config.model;
+    this.sdk = new AgentSdkEngine({
       timeZone,
       registry: this.registry,
       policy: this.policy,
       outputs: new OutputStore(),
       approve: this.screen.approve,
-      model: opts.model ?? config.model,
+      model: providerId === "anthropic" ? model : undefined,
       apiKey: keys.anthropic,
       steer: this.inbox.takeSteer,
-      dynamic: (_s, userText) => {
-        const block = memoryBlock(this.memory, userText);
-        return block ? [block] : [];
-      },
-      onMessage: (msg) => {
-        for (const e of this.tools.add(msg)) {
-          if (e.kind === "text") {
-            this.turnText = true;
-            this.lastCall = undefined;
-            this.screen.show(renderMarkdown(e.text));
-          } else if (e.kind === "call") {
-            this.lastCall = e.call.id;
-            this.screen.show(callLine(e.call));
-          } else {
-            this.screen.show(doneLine(e.call, e.call.id !== this.lastCall));
-            this.lastCall = undefined;
-          }
-        }
-      },
+      dynamic,
+      onMessage: (msg) => show(this.tools.add(msg)),
+    });
+    const alibabaKeyBox: { value?: string } = { value: keys[ALIBABA_ID] };
+    const alibaba = alibabaApi({ apiKey: alibabaKey(() => alibabaKeyBox.value) });
+    const outputs = new OutputStore();
+    this.zeta = new ZetaEngine({
+      provider: alibaba,
+      completer: alibaba,
+      defaultModel: ALIBABA_DEFAULT_MODEL,
+      model: providerId === ALIBABA_ID ? model : undefined,
+      accepts: alibabaAccepts,
+      timeZone,
+      // Both engines have Glob, memory and settings; the Agent SDK has its own Read, Bash and the others.
+      registry: [globTool, ...memoryTools(this.memory), ...settingsTools(), ...engineTools(outputs)].reduce((r, t) => r.register(t), new ToolRegistry()),
+      policy: this.policy,
+      outputs,
+      approve: this.screen.approve,
+      steer: this.inbox.takeSteer,
+      dynamic,
+      onEvent: (e) => show(this.tools.record(e)),
     });
     this.session = this.newSession(opts.mode);
-    // Only Anthropic for now; each new provider brings its own engine.
-    const providers = [anthropicProvider(this.engine, () => this.session.cwd, { key: keys.anthropic })];
-    this.models = new ModelState(this.engine, providers, config);
+    const providers = [
+      anthropicProvider(this.sdk, () => this.session.cwd, { key: keys.anthropic }),
+      alibabaProvider({ key: alibabaKeyBox, checkKey: (k) => alibaba.checkKey(k) }),
+    ];
+    this.models = new ModelState(this.engineOf, providers, config, () => {
+      this.session = this.newSession(this.session.mode);
+      this.screen.show(info("session", "new session: the provider changed"));
+    });
+  }
+
+  engineOf = (providerId: string): CliEngine => (providerId === ALIBABA_ID ? this.zeta : this.sdk);
+
+  /** The engine of the default model. */
+  get engine(): CliEngine {
+    return this.models.engine;
   }
 
   newSession(mode: Mode) {
@@ -101,10 +141,10 @@ export class App {
   writeMemory(ownerText: string, replyText: string) {
     if (!this.memoryAuto) return;
     const s = this.session;
-    const { model, effort } = this.models.role("smol");
+    const { provider, model, effort } = this.models.role("smol");
     this.memoryRuns = this.memoryRuns.then(async () => {
       try {
-        const r = await writeMemory(this.memory, this.engine, { ownerText, replyText, guarded: s.guarded, sessionId: s.id, model, effort });
+        const r = await writeMemory(this.memory, this.engineOf(provider), { ownerText, replyText, guarded: s.guarded, sessionId: s.id, model, effort });
         this.totalUsd += r.costUsd;
         this.refreshPrefs();
         const line = reportLine(r);
@@ -151,8 +191,9 @@ export class App {
       return [err(`config.json: ${e instanceof Error ? e.message : String(e)}; the old time zone stays`)];
     }
     const lines: string[] = [];
-    if (timeZone !== this.engine.timeZone) {
-      this.engine.timeZone = timeZone;
+    if (timeZone !== this.sdk.timeZone) {
+      this.sdk.timeZone = timeZone;
+      this.zeta.timeZone = timeZone;
       lines.push(info("config", `time zone ${timeZone ?? `${systemTimeZone()} (system)`}`));
     }
     const auto = next.memoryAuto ?? false;
