@@ -33,7 +33,7 @@ export async function checkTool(
   const d: Decision = deps.policy.check(spec, args, { mode: session.mode, guarded: session.guarded, cwd: session.cwd, sender: session.trust });
   if (d.kind === "allow") return { allow: true };
   if (d.kind === "deny") return { allow: false, reason: `denied: ${d.reason}` };
-  const ok = await deps.approve({ sessionId: session.id, tool: spec.name, args, reason: d.reason, guarded: session.guarded });
+  const ok = await deps.approve({ sessionId: session.id, tool: spec.name, args, reason: d.reason, guarded: session.guarded, origin: session.origin });
   return ok ? { allow: true } : { allow: false, reason: `denied_by_owner: ${d.reason}` };
 }
 
