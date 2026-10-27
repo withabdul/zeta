@@ -94,6 +94,7 @@ export async function runTurn(deps: LoopDeps, s: Session, input: UserInput, sign
       return result("error", "", e instanceof Error ? e.message : String(e));
     }
     budget.charge(res);
+    s.context = { inputTokens: res.usage.inputTokens, cachedTokens: res.usage.cachedInputTokens };
     s.history.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls, ...(res.reasoning ? { reasoning: res.reasoning } : {}) });
     if (res.text.trim()) deps.onEvent?.({ kind: "text", text: res.text });
 

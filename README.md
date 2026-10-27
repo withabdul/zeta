@@ -21,14 +21,14 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 
 | Path | Status | Doc |
 | :--- | :--- | :--- |
-| `packages/core` | Engine interface, Zeta loop and `ZetaEngine`, provider interface, Zeta system prompt, tool registry, policy engine, output windowing. Media input: `UserInput` (text + images and videos), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
+| `packages/core` | Engine interface, Zeta loop and `ZetaEngine`, provider interface, Zeta system prompt, tool registry, policy engine, output windowing, stubs and compaction of old history. Media input: `UserInput` (text + images and videos), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: Claude Agent SDK loop with Zeta policy and tools | 02 |
 | `packages/openai` | `OpenAiProvider`: provider for OpenAI-compatible Chat Completions APIs (tool calls, images, thinking text, JSON for the memory writer). Alibaba Model Studio Token Plan: endpoint, models | 02 |
 | `packages/memory` | SQLite store (`~/.zeta/memory.db`): facts with one current value per subject, episodes with FTS5, namespaces. Tools `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Memory block (profile + related facts and episodes) per turn. Memory writer (smol model, off by default), suggestions, `USER.md` / `MEMORY.md` views, decay | 04 |
 | `packages/config` | Owner files in `~/.zeta` that the CLI and the daemon share: `config.json`, `secrets/keys.json` | — |
-| `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, yes/no questions to the sender, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist, photos and videos) | 05, 06 |
+| `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`, `/compact`, idle compaction), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, yes/no questions to the sender, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist, photos and videos) | 05, 06 |
 | `packages/scheduler` | Jobs in SQLite (`~/.zeta/scheduler.db`): cron (5 fields, owner's time zone) and follow-ups. Tools `schedule_task`, `list_scheduled`, `cancel_scheduled`. Heartbeat: code checks the sources, then one router call (smol model) only when there are records. Interrupt policy: quiet hours, max messages per hour, digest, mute per event type | 06 |
-| `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone and the memory writer in `~/.zeta/config.json` (a change needs approval). Tools of the Zeta engine: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
+| `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone, the memory writer and the compaction limits in `~/.zeta/config.json` (a change needs approval). Tools of the Zeta engine: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
 | `packages/runner` | Video frames with ffmpeg (`extractFrames`). Shell runner for `Bash`: clean environment (no API keys), time limit, output limit. No sandbox in v1 | 05, 06 |
 | `packages/evals` | Placeholder | 08 |
 | `apps/cli` | Minimal REPL: `AgentSdkEngine` (Anthropic) or `ZetaEngine` (Alibaba), live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png` and `@clip.mp4` attach an image or a video), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
@@ -164,7 +164,8 @@ The owner and allowed senders can send photos, videos and video notes. The capti
 
 - A bot can get files up to 20 MB. For a larger file, Zeta replies that it is too big. Send a shorter clip, or compress it first.
 - The model reads images, but not video. For a video, Zeta asks first: "Extract up to 8 frames from each video with ffmpeg?" (Yes / No buttons; only the sender can answer; no answer in 5 minutes = no). With yes, the model gets the frames as images; it does not get the audio. With no, the model gets a note that it did not get the video. Install [ffmpeg](https://ffmpeg.org) (`ffmpeg` and `ffprobe` on the PATH) for this; without it, the model gets a note.
-- The images stay in the session and go to the model again with each next message, so they cost tokens. Send `/new` when you are done with them. The reply after a photo or video tells you this.
+- Anthropic (Agent SDK): the images stay in the session and go to the model again with each next message, so they cost tokens. Send `/new` when you are done with them. The reply after a photo or video tells you this.
+- Alibaba (Zeta engine): an image goes to the model with its message and your next 3 messages. Then it becomes a text line and costs no tokens. See [Session history](#session-history).
 
 The CLI does the same: `@photo.png` or `@clip.mp4` in a prompt attaches the file after a policy check, and the video question is a `[y/N]` prompt.
 
@@ -183,15 +184,37 @@ Each notice says why it was sent. `/mute <type>` stops the notices of that type,
 
 `timezone`: your IANA time zone, when you are in another zone than the machine that runs Zeta. Cron times, quiet hours, follow-up times and the date that the agent sees use it, in the daemon and in the CLI. Undefined = the system time zone. The daemon does not start with a name that is not known.
 
+#### Session history
+
+Sessions on the Zeta engine (Alibaba) keep their history in memory. A daemon restart starts each chat again with an empty history. Zeta keeps the history small:
+
+A turn is one message of yours and all the work and replies for it.
+
+- Images: an image goes to the model in its turn and the next 3 turns. Then it becomes a text line.
+- Old tool outputs: when a request uses half of the compaction limit, the long tool outputs of turns before the last 3 become a short note with a `read_output` handle, and their thinking text goes.
+- Compaction: when a request uses `compactPercent` of the model's context window (default 70%), or after `idleHours` without a message (default 6), the old turns become one summary (goal, done, open work, decisions, files, your corrections). The last 2 turns stay as they are. The smol model writes the summary; when its context window is smaller than the default model's, the default model writes it.
+- `/compact` (Telegram and CLI) compacts now. `/status` in Telegram and the line after each CLI turn show the size of the last request and the cached part, for example `82K / 1M tokens (8%) · 91% cached`.
+
+The context window of a model comes from [models.dev](https://models.dev) (cached for 7 days), else 128K. Set your own values in `~/.zeta/config.json`:
+
+```json
+{
+  "session": { "compactPercent": 70, "idleHours": 6 },
+  "contextWindows": { "alibaba/qwen3.8-max": 262144 }
+}
+```
+
+You can also ask Zeta, for example "compact the history at 50%". `idleHours: 0` turns the idle compaction off. The Agent SDK (Anthropic) keeps and compacts its own history: these settings do not apply to it.
+
 #### Change settings while the daemon runs
 
 You can tell Zeta in the chat, for example "I am in New York now". Zeta changes the setting with `settings_set`; a change of `~/.zeta/config.json` always needs your approval (Approve button in Telegram, a prompt in the CLI). You can also edit the file yourself.
 
-The CLI also watches the file: `timezone` and `memoryAuto` apply at once, and the CLI shows one line. Models, efforts and steer in the CLI come only from `/model` and `/steer`.
+The CLI also watches the file: `timezone`, `memoryAuto`, `session` and `contextWindows` apply at once, and the CLI shows one line. Models, efforts and steer in the CLI come only from `/model` and `/steer`.
 
 The daemon watches the file and sends you a message for each change:
 
-- `timezone`, `scheduler`, `memoryAuto`, models and efforts apply at once. A new time zone also moves the next run of each cron job.
+- `timezone`, `scheduler`, `memoryAuto`, `session`, `contextWindows`, models and efforts apply at once. A new time zone also moves the next run of each cron job.
 - `telegram` (owner, allowed senders, groups, work folder) applies only after a restart. The old values stay in use until then.
 - A file with an error (bad JSON, a time zone that is not known) changes nothing. The old settings stay.
 

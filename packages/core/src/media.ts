@@ -62,8 +62,8 @@ export interface Prepared {
 }
 
 /**
- * After a turn that sent images: the engine session keeps them (the Agent SDK history), so each next
- * message sends them again and costs tokens. Only a new session removes them.
+ * After a turn that sent images, on an engine with keepsMedia: the engine session keeps them (the Agent
+ * SDK history), so each next message sends them again and costs tokens. Only a new session removes them.
  */
 export const MEDIA_HINT = "The images stay in this session and go to the model again with each next message. Send /new when you are done with them.";
 

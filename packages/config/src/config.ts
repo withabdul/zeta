@@ -30,6 +30,30 @@ export interface CliConfig {
   timezone?: string;
   /** Scheduler and interrupt policy of the daemon (06). Times are on the clock of `timezone`. */
   scheduler?: SchedulerConfig;
+  /** History limits of Zeta engine sessions (03). */
+  session?: SessionConfig;
+  /** Context window in tokens per "provider/model". Replaces the models.dev value. */
+  contextWindows?: Record<string, number>;
+}
+
+export interface SessionConfig {
+  /** Compact the history when a request used this percent of the context window. Undefined = 70. */
+  compactPercent?: number;
+  /** Hours without a message before the history is compacted. 0 = never. Undefined = 6. */
+  idleHours?: number;
+}
+
+export const COMPACT_PERCENT = 70;
+export const IDLE_HOURS = 6;
+
+/** The session limits with defaults. A value out of range uses the default. */
+export function sessionLimits(config: CliConfig): { compactPercent: number; idleHours: number } {
+  const p = config.session?.compactPercent;
+  const h = config.session?.idleHours;
+  return {
+    compactPercent: typeof p === "number" && p >= 10 && p <= 95 ? p : COMPACT_PERCENT,
+    idleHours: typeof h === "number" && h >= 0 ? h : IDLE_HOURS,
+  };
 }
 
 export interface SchedulerConfig {

@@ -93,7 +93,7 @@ describe("editor reduce", () => {
   });
 
   test("enter on a command without args submits it", () => {
-    const r = key(type(initialState(), "/co"), { name: "return" });
+    const r = key(type(initialState(), "/cos"), { name: "return" });
     expect(r.done).toEqual({ kind: "submit", line: "/cost " });
   });
 

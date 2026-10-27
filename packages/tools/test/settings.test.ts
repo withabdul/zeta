@@ -21,7 +21,18 @@ function setup(initial: object = { telegram: { owner: 1 } }) {
 describe("settings tools", () => {
   test("settings_get shows the time zone and the owner's time", async () => {
     const { run } = setup({ timezone: "America/New_York" });
-    expect((await run("settings_get", {})).text).toBe("timezone: America/New_York\nowner's time now: 2026-10-27 Tue 03:06 -04:00\nmemoryAuto: off");
+    expect((await run("settings_get", {})).text).toBe(
+      "timezone: America/New_York\nowner's time now: 2026-10-27 Tue 03:06 -04:00\nmemoryAuto: off\ncompactPercent: 70\nidleHours: 6",
+    );
+  });
+
+  test("settings_set changes the compaction limits and keeps the other session values", async () => {
+    const { run, file } = setup({ session: { compactPercent: 50, idleHours: 2 } });
+    await run("settings_set", { compactPercent: 40 });
+    expect(file()).toEqual({ session: { compactPercent: 40, idleHours: 2 } });
+    const r = await run("settings_set", { idleHours: 0 });
+    expect(file()).toEqual({ session: { compactPercent: 40, idleHours: 0 } });
+    expect(r.text).toContain("idleHours: 0 (never)");
   });
 
   test("settings_set saves a time zone and keeps the other keys", async () => {

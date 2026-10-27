@@ -2,9 +2,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, loadKeys, saveConfig, saveKey } from "@zeta/config";
+import { CATALOG_TTL_MS, loadCatalog, loadConfig, loadKeys, saveConfig, saveKey, trimCatalog, type Catalog } from "@zeta/config";
 import { formOpen, initialPicker, pickerLines, reducePicker, tokens, usd, wrap, type PickerEvent, type PickerState } from "../../src/views/model-picker";
-import { CATALOG_TTL_MS, loadCatalog, trimCatalog, type Catalog } from "../../src/providers/models-dev";
 import { anthropicProvider, closestEffort, signedIn, type ProviderModel } from "../../src/providers/providers";
 
 const dir = mkdtempSync(join(tmpdir(), "zeta-picker-"));

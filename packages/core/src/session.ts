@@ -11,6 +11,15 @@ export class Session {
   engine: { sessionId?: string; costUsd: number } = { costUsd: 0 };
   /** Where replies, notices and approvals of this session go: a gateway session key (06). Not stored. */
   origin?: string;
+  /**
+   * Size of the last request of the Zeta engine, from the provider's usage: input tokens (cached tokens
+   * included) and cached tokens. After a compaction, inputTokens is an estimate until the next request.
+   */
+  context = { inputTokens: 0, cachedTokens: 0 };
+  /** Time of the last message of the owner (ms). */
+  lastActive = Date.now();
+  /** Time of the last compaction (ms). 0 = never. */
+  compactedAt = 0;
 
   constructor(
     readonly id: string,

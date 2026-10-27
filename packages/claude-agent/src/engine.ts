@@ -114,6 +114,8 @@ export class AgentSdkEngine implements Engine, Completer {
   readonly name = "claude-agent-sdk";
   /** Claude reads images (PNG, JPEG, GIF, WebP), not video. */
   readonly accepts: MediaSupport = { image: true, video: false };
+  /** The SDK keeps images in its history: they go again with each next message. */
+  readonly keepsMedia = true;
   /** The model for the next turn. Undefined = the SDK default. */
   model: string | undefined;
   /** The effort for the next turn. Undefined = the model default. */

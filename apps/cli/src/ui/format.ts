@@ -16,6 +16,7 @@ export type Command =
   | { kind: "memory"; action: "accept" | "reject"; n: number }
   | { kind: "memory"; action: "review" | "export" | "import" | "help" }
   | { kind: "new" }
+  | { kind: "compact" }
   | { kind: "cost" }
   | { kind: "help" }
   | { kind: "exit" }
@@ -46,6 +47,7 @@ export function parseCommand(line: string): Command {
     case "memory":
       return parseMemory(text.slice(1 + name.length).trim());
     case "new":
+    case "compact":
     case "cost":
     case "help":
     case "exit":
@@ -109,8 +111,10 @@ export function approvalText(r: ApprovalRequest): string {
 
 const usd = (n: number) => `$${n.toFixed(4)}`;
 
-export function resultLine(r: TurnResult, totalUsd: number, guarded: boolean): string {
+/** context: the size of the last request (Zeta engine), for example "82K / 1M tokens (8%)". */
+export function resultLine(r: TurnResult, totalUsd: number, guarded: boolean, context?: string): string {
   const parts = [r.status, `${r.steps} steps`, usd(r.costUsd), `total ${usd(totalUsd)}`];
+  if (context) parts.push(context);
   if (r.reason) parts.push(r.reason);
   if (guarded) parts.push("guarded");
   return `[${parts.join(" · ")}]`;

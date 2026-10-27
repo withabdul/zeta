@@ -24,12 +24,23 @@ export interface ManagerOptions {
   afterTurn?: (s: Session, ownerText: string, r: TurnResult) => void;
   /** More commands, for the owner only. */
   commands?: Command[];
+  /** Compacts the history of a session (/compact, idle time). Returns the reply. Undefined = no /compact. */
+  compact?: (s: Session, why: "owner" | "idle") => Promise<string>;
+  /** True when a session waited long enough for an idle compaction. */
+  idleDue?: (s: Session) => boolean;
+  /** More /status lines (context size). */
+  status?: (s: Session) => string[];
+  /** The engine of the session sends old images again with each message (MEDIA_HINT). Undefined = true. */
+  keepsMedia?: (s: Session) => boolean;
   /** Time between "typing" actions. Test seam. */
   typingMs?: number;
+  /** Time between idle checks. Test seam. */
+  idleCheckMs?: number;
   log?: (line: string) => void;
 }
 
 const TYPING_MS = 4_000;
+const IDLE_CHECK_MS = 10 * 60_000;
 
 export interface Command {
   /** With the slash: "/jobs". */
@@ -60,16 +71,55 @@ const BASE_HELP = [
   "/status: show the session state",
 ];
 
+const COMPACT_HELP = "/compact: put the old messages of the session into a summary";
+
 export const HELP = ["Commands:", ...BASE_HELP].join("\n");
 
 export class SessionManager {
   private readonly live = new Map<string, Live>();
   private readonly adapters: Map<string, ChannelAdapter>;
   private readonly log: (line: string) => void;
+  private idleTimer?: ReturnType<typeof setInterval>;
 
   constructor(private readonly o: ManagerOptions) {
     this.adapters = new Map(o.adapters.map((a) => [a.channel, a]));
     this.log = o.log ?? (() => {});
+  }
+
+  /** Starts the idle checks (when compact and idleDue are set). stopAll stops them. */
+  startIdleChecks() {
+    if (!this.o.compact || !this.o.idleDue || this.idleTimer) return;
+    this.idleTimer = setInterval(() => void this.checkIdle(), this.o.idleCheckMs ?? IDLE_CHECK_MS);
+  }
+
+  /** Compacts each live session that waits with no turn and is due. No message goes to the chat. */
+  async checkIdle() {
+    for (const [key, l] of this.live) {
+      if (l.turn || l.queue.length || !this.o.idleDue?.(l.session)) continue;
+      const line = await this.alone(key, l, (s) => this.o.compact!(s, "idle"));
+      this.log(`${key} idle: ${line}`);
+    }
+  }
+
+  /**
+   * Runs work on a session while no turn runs. Messages that come meanwhile wait in the queue and
+   * run after it. Returns the text of the work, or the error text.
+   */
+  private async alone(key: string, l: Live, work: (s: Session) => Promise<string>): Promise<string> {
+    l.turn = new AbortController();
+    let text: string;
+    try {
+      text = await work(l.session);
+    } catch (err) {
+      text = `Compaction failed: ${message(err)}. The history stays.`;
+    } finally {
+      l.turn = undefined;
+    }
+    if (this.live.get(key) === l) {
+      this.o.store.save(key, l.session);
+      if (l.queue.length) void this.drain(l.queue[0]!.e, key, l);
+    }
+    return text;
   }
 
   /** Never waits for a turn: a channel that handles updates in order must not block on it. */
@@ -90,6 +140,8 @@ export class SessionManager {
 
   /** Stops all turns (daemon stop). */
   stopAll() {
+    clearInterval(this.idleTimer);
+    this.idleTimer = undefined;
     for (const l of this.live.values()) {
       l.queue.length = 0;
       l.turn?.abort();
@@ -141,8 +193,14 @@ export class SessionManager {
         `Queued: ${l?.queue.length ?? 0}`,
         `Guarded: ${s.guarded ? "yes" : "no"}`,
         `Cost: $${s.engine.costUsd.toFixed(4)}`,
+        ...(this.o.status?.(s) ?? []),
       ];
       return this.reply(e, lines.join("\n"));
+    }
+    if (name === "/compact" && this.o.compact) {
+      if (!l) return this.reply(e, "No session in memory: nothing to compact.");
+      if (l.turn) return this.reply(e, "A turn runs. Send /compact after it ends.");
+      return this.reply(e, await this.alone(key, l, (s) => this.o.compact!(s, "owner")));
     }
     // More commands are for the owner only. Other senders see only the base commands.
     const extra = e.sender.trust === "owner" ? (this.o.commands ?? []) : [];
@@ -152,7 +210,8 @@ export class SessionManager {
       return cmd.afterReply?.(e);
     }
     // Telegram sends /start when a chat opens.
-    return this.reply(e, ["Commands:", ...BASE_HELP, ...extra.map((c) => `${c.name}: ${c.help}`)].join("\n"));
+    const base = this.o.compact ? [...BASE_HELP, COMPACT_HELP] : BASE_HELP;
+    return this.reply(e, ["Commands:", ...base, ...extra.map((c) => `${c.name}: ${c.help}`)].join("\n"));
   }
 
   private enqueue(e: InboundEvent, input: UserInput) {
@@ -192,8 +251,9 @@ export class SessionManager {
       // /new removed the session while the turn ran: do not save it again.
       if (this.live.get(key) === l) this.o.store.save(key, l.session);
       this.log(`${key} turn ${r.status} · ${r.steps} steps · $${r.costUsd.toFixed(4)}`);
-      // Images stay in the engine session and cost tokens on each next message (MEDIA_HINT).
-      const hint = sentMedia && r.status !== "stopped" ? `\n\n_${MEDIA_HINT}_` : "";
+      // On an engine that keeps them, images cost tokens on each next message (MEDIA_HINT).
+      const keeps = this.o.keepsMedia?.(l.session) ?? true;
+      const hint = sentMedia && keeps && r.status !== "stopped" ? `\n\n_${MEDIA_HINT}_` : "";
       await this.reply(e, replyText(r) + hint, true);
       // The memory writer gets the owner's own text, without the media notes.
       if (r.status === "done") this.o.afterTurn?.(l.session, next.input.text, r);

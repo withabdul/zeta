@@ -28,6 +28,7 @@ export const COMMANDS: { name: string; args?: string; detail: string }[] = [
   { name: "steer", args: "[on|off]", detail: "messages typed while the agent works go in after its next tool call" },
   { name: "memory", args: "[action]", detail: "list memory; /memory help shows set, forget, review, auto, export, import" },
   { name: "new", detail: "start a new session" },
+  { name: "compact", detail: "put the old messages of the session into a summary" },
   { name: "cost", detail: "show the session cost" },
   { name: "help", detail: "show the commands" },
   { name: "exit", detail: "stop" },

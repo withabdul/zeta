@@ -53,7 +53,7 @@ function gate() {
 function setup(
   run?: (s: Session, text: string, signal: AbortSignal) => Promise<TurnResult>,
   commands?: Command[],
-  more: Pick<ManagerOptions, "prepare" | "questions"> = {},
+  more: Pick<ManagerOptions, "prepare" | "questions" | "compact" | "idleDue" | "status" | "keepsMedia"> = {},
 ) {
   const adapter = new FakeAdapter();
   const store = new SessionStore(":memory:");
@@ -310,6 +310,102 @@ describe("SessionManager", () => {
     expect(questions.size).toBe(1);
     manager.handle(event({ kind: "answer", answer: { id, ok: true } }));
     expect(await reply).toBe(true);
+  });
+
+  test("no /new hint when the engine does not keep media", async () => {
+    const { adapter, manager, idle } = setup(undefined, undefined, { keepsMedia: () => false });
+    manager.handle(event({ text: "", attachments: [{ kind: "image", path: "/m/a.png", mime: "image/png" }] }));
+    await idle();
+    expect(adapter.texts()).toEqual(["echo "]);
+  });
+
+  test("/compact compacts the session and saves it; not while a turn runs; /status has the extra lines", async () => {
+    const g = gate();
+    const compacted: string[] = [];
+    const { adapter, manager, store, idle } = setup(
+      async () => {
+        await g.opened;
+        return done("ok");
+      },
+      undefined,
+      {
+        compact: async (s, why) => {
+          compacted.push(why);
+          s.compactedAt = 42;
+          return "Compacted 4 messages.";
+        },
+        status: () => ["Context: 1K / 1M tokens (0%)"],
+      },
+    );
+    manager.handle(event({ kind: "command", text: "/compact" }));
+    await idle();
+    expect(adapter.texts()).toEqual(["No session in memory: nothing to compact."]);
+    manager.handle(event({ text: "work" }));
+    await idle();
+    manager.handle(event({ kind: "command", text: "/compact" }));
+    await idle();
+    expect(adapter.texts().at(-1)).toBe("A turn runs. Send /compact after it ends.");
+    g.release();
+    await idle();
+    manager.handle(event({ kind: "command", text: "/compact" }));
+    await idle();
+    expect(compacted).toEqual(["owner"]);
+    expect(adapter.texts().at(-1)).toBe("Compacted 4 messages.");
+    expect(store.load("test:c1")).toBeDefined();
+    manager.handle(event({ kind: "command", text: "/status" }));
+    await idle();
+    expect(adapter.texts().at(-1)).toEndWith("Context: 1K / 1M tokens (0%)");
+    manager.handle(event({ kind: "command", text: "/help" }));
+    await idle();
+    expect(adapter.texts().at(-1)).toContain("/compact:");
+  });
+
+  test("a failed /compact says so; the help has no /compact without the option", async () => {
+    const { adapter, manager, idle } = setup(undefined, undefined, {
+      compact: async () => {
+        throw new Error("quota");
+      },
+    });
+    manager.handle(event({ text: "hi" }));
+    await idle();
+    manager.handle(event({ kind: "command", text: "/compact" }));
+    await idle();
+    expect(adapter.texts().at(-1)).toBe("Compaction failed: quota. The history stays.");
+    const plain = setup();
+    plain.manager.handle(event({ kind: "command", text: "/help" }));
+    await plain.idle();
+    expect(plain.adapter.texts()[0]).not.toContain("/compact");
+  });
+
+  test("idle checks compact due sessions without a reply; a message meanwhile waits and runs after", async () => {
+    const g = gate();
+    const compacted: string[] = [];
+    let due = false;
+    const { adapter, manager, turns, idle } = setup(undefined, undefined, {
+      compact: async (_s, why) => {
+        compacted.push(why);
+        await g.opened;
+        return "done";
+      },
+      idleDue: () => due,
+    });
+    manager.handle(event({ text: "first" }));
+    await idle();
+    await manager.checkIdle();
+    expect(compacted).toEqual([]);
+    due = true;
+    const check = manager.checkIdle();
+    await idle();
+    manager.handle(event({ text: "second" }));
+    await idle();
+    expect(turns).toEqual(["first"]);
+    due = false;
+    g.release();
+    await check;
+    await idle();
+    expect(compacted).toEqual(["idle"]);
+    expect(turns).toEqual(["first", "second"]);
+    expect(adapter.texts()).toEqual(["echo first", "echo second"]);
   });
 });
 

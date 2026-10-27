@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { applyDiff, diffViews, emptyDiff, renderView, VIEWS, type Fact, type View } from "@zeta/memory";
-import { MEMORY_PATH } from "@zeta/config";
+import { loadCatalog, MEMORY_PATH } from "@zeta/config";
+import { compactReply, ZetaEngine } from "@zeta/core";
 import { HELP } from "../input/complete";
 import { readLine } from "../input/editor";
-import { loadCatalog } from "../providers/models-dev";
 import { isEffort } from "../providers/providers";
 import { MEMORY_USAGE, parseCommand, type Command } from "../ui/format";
 import { paint } from "../ui/theme";
@@ -160,6 +160,14 @@ export async function runCommand(app: App, cmd: Exclude<Command, { kind: "prompt
       app.totalUsd = 0;
       app.tools.clear();
       return console.log(info("session", "new"));
+    case "compact": {
+      if (!(engine instanceof ZetaEngine)) return console.log(dim("The Claude Agent SDK compacts this session by itself."));
+      try {
+        return console.log(info("session", compactReply(await engine.compact(app.session))));
+      } catch (e) {
+        return console.log(err(`compaction failed: ${e instanceof Error ? e.message : String(e)}; the history stays`));
+      }
+    }
     case "mode":
       if (cmd.error) console.log(err(cmd.error));
       else if (cmd.mode) app.session.mode = cmd.mode;

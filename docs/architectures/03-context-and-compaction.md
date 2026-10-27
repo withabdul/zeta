@@ -103,6 +103,20 @@ Reset procedure:
 
 Experiment 9 in 08 selects the strategy for each model. Run it again when the model changes.
 
+## Implementation status (2026-10-28)
+
+The Zeta engine (`packages/core/src/compact.ts`, `ZetaEngine.beforeTurn`) has a first, simpler version. The Agent SDK engine keeps and compacts its own history; Zeta does not change it.
+
+| Design | Now |
+| :--- | :--- |
+| Soft budget per mode (8K–40K, non-cached part) | Owner decision: a percent of the model's context window (`session.compactPercent`, default 70), measured with the provider's `prompt_tokens` of the last request. The window comes from `contextWindows` in config.json, else models.dev, else 128K. |
+| Stubs for old outputs, in batches | Above half the limit: tool outputs of 400 characters or more, in turns before the last 3, become `[old output of <tool> removed … read_output("out_x", 1, 200) …]`. The full text goes to the `OutputStore`. The reasoning of these turns goes. Media of turns before the last 3 always become text lines. |
+| Compaction with the `compactor` role | The smol role. When its context window is smaller than the default model's, the default model compacts (owner decision). Triggers: the limit, idle time (`session.idleHours`, default 6; the daemon checks every 10 minutes), and `/compact`. |
+| Summary in block 5 | The summary is the first history message (`<summary>…</summary>`, a user message). It stays the same until the next compaction, so it is part of the cached prefix. No change to `ModelRequest`. The last 2 turns stay verbatim. |
+| Trace store for old history | Not done: the old messages are dropped. No resume after a restart (owner decision). |
+| Explicit cache breakpoints | Not done: Alibaba's implicit cache (common prefix). `/status` shows the cached percent so the owner can measure it. |
+| `context_strategy: reset` | Not done. |
+
 ## Activity and event logs (P16)
 
 Assistant mode receives events (scheduler, channels, file changes). Never send raw event logs to the model. A daily job converts events into one-line structured records:
