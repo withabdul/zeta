@@ -7,6 +7,7 @@ export * from "./loop-guard";
 export * from "./session";
 export * from "./loop";
 export * from "./engine";
+export * from "./media";
 export * from "./zone";
 export * from "./policy/engine";
 export * from "./policy/protected";

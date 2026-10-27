@@ -79,7 +79,7 @@ const call = (name: string, args: unknown, id = name) => ({ toolCalls: [{ id, na
 describe("runTurn", () => {
   test("runs a tool call and returns the final answer", async () => {
     const { deps, session } = setup([call("echo", { text: "halo" }), { text: "selesai" }]);
-    const r = await runTurn(deps, session, "hi");
+    const r = await runTurn(deps, session, { text: "hi" });
     expect(r).toMatchObject({ status: "done", text: "selesai", steps: 2 });
     const toolMsg = session.history.find((m) => m.role === "tool");
     expect(toolMsg).toMatchObject({ content: "id:halo", isError: false }); // preference binding
@@ -87,13 +87,13 @@ describe("runTurn", () => {
 
   test("tool list in the prefix is identical across steps", async () => {
     const { deps, provider, session } = setup([call("echo", { text: "a", lang: "en" }), { text: "ok" }]);
-    await runTurn(deps, session, "hi");
+    await runTurn(deps, session, { text: "hi" });
     expect(provider.requests[0]!.prefix.tools).toBe(provider.requests[1]!.prefix.tools);
   });
 
   test("invalid args return a short error to the model", async () => {
     const { deps, session } = setup([call("echo", { text: 1 }), { text: "ok" }]);
-    await runTurn(deps, session, "hi");
+    await runTurn(deps, session, { text: "hi" });
     const toolMsg = session.history.find((m) => m.role === "tool");
     expect(toolMsg).toMatchObject({ isError: true });
     expect((toolMsg as { content: string }).content).toStartWith("invalid_args:");
@@ -105,7 +105,7 @@ describe("runTurn", () => {
       call("send_message", { text: "keys" }),
       { text: "done" },
     ]);
-    await runTurn(deps, session, "summarize");
+    await runTurn(deps, session, { text: "summarize" });
     expect(session.guarded).toBe(true);
     expect(approvals).toHaveLength(1);
     expect(approvals[0]!.reason).toStartWith("guarded mode");
@@ -115,7 +115,7 @@ describe("runTurn", () => {
 
   test("large output is windowed with a handle", async () => {
     const { deps, session } = setup([call("big", {}), { text: "ok" }]);
-    await runTurn(deps, session, "hi");
+    await runTurn(deps, session, { text: "hi" });
     const toolMsg = session.history.find((m) => m.role === "tool") as { content: string };
     expect(toolMsg.content).toContain("(100 lines, full output: out_1)");
     expect(toolMsg.content).toContain("line 1");
@@ -127,14 +127,14 @@ describe("runTurn", () => {
   test("loop guard stops repeated identical calls", async () => {
     const same = call("echo", { text: "x", lang: "en" });
     const { deps, session } = setup([same, same, same, { text: "never" }]);
-    const r = await runTurn(deps, session, "hi");
+    const r = await runTurn(deps, session, { text: "hi" });
     expect(r.status).toBe("loop");
   });
 
   test("budget stop gives every pending tool call a result", async () => {
     const { deps, session } = setup([call("echo", { text: "x" })]);
     deps.limits = { maxSteps: 1, maxCostUsd: 10, maxWallMs: 60_000 };
-    const r = await runTurn(deps, session, "hi");
+    const r = await runTurn(deps, session, { text: "hi" });
     expect(r).toMatchObject({ status: "budget", reason: "max_steps" });
     expect(session.history.at(-1)).toMatchObject({ role: "tool", content: "skipped: max_steps" });
   });
@@ -145,7 +145,7 @@ describe("runTurn", () => {
       [call("web_fetch", { url: "https://example.com" }), call("send_message", { text: "x" }), { text: "never" }],
       async () => (stop.abort(), false),
     );
-    const r = await runTurn(deps, session, "hi", stop.signal);
+    const r = await runTurn(deps, session, { text: "hi" }, stop.signal);
     expect(r).toMatchObject({ status: "stopped", steps: 2 });
     expect(provider.requests).toHaveLength(2);
   });
