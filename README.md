@@ -25,13 +25,13 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 | `packages/claude-agent` | `AgentSdkEngine`: Claude Agent SDK loop with Zeta policy and tools | 02 |
 | `packages/memory` | SQLite store (`~/.zeta/memory.db`): facts with one current value per subject, episodes with FTS5, namespaces. Tools `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Memory block (profile + related facts and episodes) per turn. Memory writer (smol model, off by default), suggestions, `USER.md` / `MEMORY.md` views, decay | 04 |
 | `packages/config` | Owner files in `~/.zeta` that the CLI and the daemon share: `config.json`, `secrets/keys.json` | — |
-| `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, Telegram adapter (grammY, private chats only, sender allowlist) | 05, 06 |
-| `packages/scheduler` | Placeholder | 06 |
-| `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories | 02 |
+| `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist) | 05, 06 |
+| `packages/scheduler` | Jobs in SQLite (`~/.zeta/scheduler.db`): cron (5 fields, owner's time zone) and follow-ups. Tools `schedule_task`, `list_scheduled`, `cancel_scheduled`. Heartbeat: code checks the sources, then one router call (smol model) only when there are records. Interrupt policy: quiet hours, max messages per hour, digest, mute per event type | 06 |
+| `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone and the memory writer in `~/.zeta/config.json` (a change needs approval) | 02 |
 | `packages/runner` | Placeholder (shell runner, no sandbox in v1) | 05 |
 | `packages/evals` | Placeholder | 08 |
-| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol, vision) in `/model` | 02, 04, 05, 06 |
-| `apps/daemon` | Telegram daemon: owner chats in assistant mode with memory; allowed senders in chat mode without file, shell or memory tools | 01, 06 |
+| `apps/cli` | Minimal REPL: `AgentSdkEngine`, live hints for `/` commands and `@` files (`@file` attaches content after a policy check), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol, vision) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word | 02, 04, 05, 06 |
+| `apps/daemon` | Telegram daemon: owner chats in assistant mode with memory; allowed senders in chat mode without file, shell or memory tools. Scheduler: jobs run in background sessions, results go to the owner's chat; owner commands `/jobs`, `/mute`, `/unmute`. Starts with `zeta daemon` | 01, 06 |
 
 ## Commands
 
@@ -40,6 +40,8 @@ bun install
 bun test
 bun run typecheck
 bun run zeta -- --mode coding-edit   # REPL; options: --mode, --model, --cwd
+bun run zeta setup                   # onboarding, see Setup below
+bun run daemon                       # Telegram daemon, see Telegram daemon below
 ```
 
 ### Global `zeta` command
@@ -47,21 +49,73 @@ bun run zeta -- --mode coding-edit   # REPL; options: --mode, --model, --cwd
 ```sh
 cd apps/cli && bun link   # once; adds `zeta` to ~/.bun/bin
 zeta --mode coding-edit   # from any directory; uses --cwd = current directory
+zeta setup                # onboarding
+zeta daemon               # Telegram daemon
 ```
 
 The link points to the source, so changes are live. Remove with `bun unlink` in `apps/cli`.
 
+### Setup
+
+```sh
+zeta setup             # asks: Full or Minimal
+zeta setup --minimal   # sign-in, default model, memory writer
+zeta setup --full      # Minimal + model roles, steer, Telegram, scheduler
+zeta setup gateway     # only one section; you can name more: zeta setup provider model
+```
+
+Sections: `provider` (sign-in), `model` (default model and effort), `roles` (smol and vision), `memory`, `steer`, `gateway` (Telegram, also `telegram`), `scheduler`. Sections always run in this order. `model` and `roles` need a sign-in; if there is none, run `zeta setup provider` first.
+
+The first `zeta` run without `~/.zeta/config.json` offers the same setup (you can skip it). Run `zeta setup` again at any time: the saved values are the first choice of each question, and Ctrl+C keeps what you saved before. Setup writes `~/.zeta/config.json` and `~/.zeta/secrets/keys.json`; you can still edit them yourself.
+
 ### Telegram daemon
+
+`zeta setup gateway` can do steps 1 to 3 for you: it checks the bot token and saves the token and your settings.
 
 1. Make a bot with [@BotFather](https://t.me/BotFather) and copy the token.
 2. Put the token in `~/.zeta/secrets/keys.json`: `{ "telegram": "<token>" }`.
 3. Put your Telegram user ID in `~/.zeta/config.json`:
 
    ```json
-   { "telegram": { "owner": 123456789, "allow": [], "cwd": "D:/work" } }
+   { "telegram": { "owner": 123456789, "allow": [], "groups": [], "cwd": "D:/work" } }
    ```
 
-   `allow` (optional): user IDs of allowed senders. `cwd` (optional): work folder; the default is the home folder.
-4. Start: `bun run daemon`. Stop: Ctrl+C.
+   `allow` (optional): user IDs of allowed senders. `groups` (optional): chat IDs of groups where Zeta answers. `cwd` (optional): work folder; the default is the home folder.
+4. Start: `zeta daemon` (from the repo: `bun run daemon`). Stop: Ctrl+C.
 
-Only private chats work. Messages from unknown senders get no reply. Approval requests go to the owner's chat; no answer in 5 minutes = deny.
+Zeta answers in private chats and in the groups in `groups`. Messages from unknown senders get no reply. Approval requests go to the chat or topic of the session; no answer in 5 minutes = deny. Approvals of allowed senders' sessions go to the owner's private chat.
+
+While Zeta works, the chat shows "typing". Replies come as Telegram rich messages: headings, lists, tables and code blocks show formatted.
+
+Topics: each topic is a separate session, in a forum group and in a private chat with topics (turn on threaded mode for the bot in @BotFather). Replies, job notices and approvals go back to the topic where the session is. A digest goes to the owner's private chat.
+
+Groups: Zeta answers only a message that mentions the bot (`@your_bot`), replies to the bot, or is a command (`/status`, `/status@your_bot`). Each sender has a separate session in each topic, so an allowed sender never uses the owner's session. The owner has full rights in a group: other members can read the replies, so add only groups that you trust. If the bot gets no mentions, turn off privacy mode in @BotFather (`/setprivacy`) or make the bot an admin.
+
+#### Scheduler
+
+Ask Zeta in the chat, for example "every weekday at 08:00, send my agenda" or "check the deploy in 30 minutes". The agent makes the job with `schedule_task`. `/jobs` lists the jobs, `/jobs rm <id>` cancels one.
+
+Each notice says why it was sent. `/mute <type>` stops the notices of that type, `/unmute <type>` starts them again. Optional settings in `~/.zeta/config.json`:
+
+```json
+{
+  "timezone": "America/New_York",
+  "scheduler": { "quietHours": { "start": "22:00", "end": "07:00" }, "maxPerHour": 4, "digestMinutes": 60, "heartbeatMinutes": 30 }
+}
+```
+
+`timezone`: your IANA time zone, when you are in another zone than the machine that runs Zeta. Cron times, quiet hours, follow-up times and the date that the agent sees use it, in the daemon and in the CLI. Undefined = the system time zone. The daemon does not start with a name that is not known.
+
+#### Change settings while the daemon runs
+
+You can tell Zeta in the chat, for example "I am in New York now". Zeta changes the setting with `settings_set`; a change of `~/.zeta/config.json` always needs your approval (Approve button in Telegram, a prompt in the CLI). You can also edit the file yourself.
+
+The CLI also watches the file: `timezone` and `memoryAuto` apply at once, and the CLI shows one line. Models, efforts and steer in the CLI come only from `/model` and `/steer`.
+
+The daemon watches the file and sends you a message for each change:
+
+- `timezone`, `scheduler`, `memoryAuto`, models and efforts apply at once. A new time zone also moves the next run of each cron job.
+- `telegram` (owner, allowed senders, groups, work folder) applies only after a restart. The old values stay in use until then.
+- A file with an error (bad JSON, a time zone that is not known) changes nothing. The old settings stay.
+
+Inside the quiet hours, only urgent notices go now; the other notices wait for the digest. `heartbeatMinutes: 0` turns the heartbeat off.

@@ -91,6 +91,7 @@ These actions need owner approval for **every** agent, including the root agent.
 1. **Deploy.** Any command or tool call that publishes code or changes a live system.
 2. **Read of secret files.** Any tool call or shell command that reads a file on the secret list. Secret file content must not enter the model context without the owner's approval.
 3. **Folder or mass delete.** Delete of a folder, a recursive delete (`rm -r`, `rm -rf`, `rmdir /s`, `Remove-Item -Recurse`), a delete with a wildcard (`rm *.ts`), or a delete of more than `mass_delete_limit` files in one tool call or command. Commands that remove many changes at once also count: `git clean -f`, `git reset --hard`, `git checkout -- .`. A delete of one normal file runs without approval (normal policy still applies).
+4. **Change of Zeta's settings file** (added 2026-10-27). `~/.zeta/config.json` has the owner ID, the allowed senders and the time zone. Injected text must not change who Zeta trusts. A file tool that writes it needs approval; a read with a read tool does not. A shell command that names the file needs approval, because the policy cannot see if the command reads or writes. The daemon applies most changes at once; changes of `telegram` (owner, allowed senders) apply only after a restart (06).
 
 Both lists are plain YAML that the owner edits (`~/.zeta/policy/protected.yaml`). Defaults:
 
@@ -116,6 +117,8 @@ secret_files:
   - "~/.zeta/secrets/**"
 secret_allow:
   - "**/.env.example"         # templates without real values
+owner_files:
+  - "~/.zeta/config.json"     # a change needs approval, a read does not
 mass_delete_limit: 10        # files per tool call or command
 ```
 
@@ -170,3 +173,4 @@ Later: add a sandbox (container on demand or WSL) as a component with an on/off 
 
 - Each channel has an owner identity (user ID) and an allowlist.
 - Unknown senders get a fixed reply or no reply. Their messages never reach the model with tools enabled.
+- Groups (2026-10-27): only groups on the owner's list (`telegram.groups`). Trust comes from the sender, not from the group. Each sender has a separate session, so an allowed sender never writes into an owner session. The owner keeps full rights in a listed group, and other members can read the replies: the list is the control. Approvals of an allowed sender's session go to the owner's private chat. Only the owner can press approval buttons, in any chat.

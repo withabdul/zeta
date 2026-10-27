@@ -105,7 +105,7 @@ Decided by the owner (2026-10-25):
 | D1 | Runtime | **Bun**. Use `bun:sqlite` (bundled SQLite with FTS5, statically linked on Windows — checked in Bun docs via Context7) and `bun test`. |
 | D2 | Users | Single owner (00), with an allowlist of other senders |
 | D3 | Live agents limit (09) | Max 10 |
-| D4 | Actions that always need owner approval | **Deploy**, **read of secret files** (`.env` and similar), and **folder or mass delete** (recursive, wildcard, more than 10 files) (05). No protected-path list. Agent creation does not need approval; the owner gets a notice. |
+| D4 | Actions that always need owner approval | **Deploy**, **read of secret files** (`.env` and similar), and **folder or mass delete** (recursive, wildcard, more than 10 files) (05). No protected-path list, with one exception (2026-10-27): a **change of `~/.zeta/config.json`** needs approval, because it holds the owner and the allowed senders. Agent creation does not need approval; the owner gets a notice. |
 | D5 | Owner profile visible to all agents (09) | Yes, read-only |
 | D6 | Expiry of capabilities that a parent grants (09) | Default 7 days. A grant can also be lifetime (no expiry). |
 | D7 | Max agent depth (09) | 10 |
