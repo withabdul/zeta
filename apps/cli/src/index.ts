@@ -5,6 +5,7 @@ import { CONFIG_PATH } from "@zeta/config";
 import type { Mode } from "@zeta/core";
 import { App } from "./app/app";
 import { printWelcome, runRepl } from "./app/repl";
+import { SERVICE_ACTIONS, serviceCommand, type ServiceAction } from "./service";
 import { SECTION_ALIASES, SECTION_INFO, SECTIONS, type SetupSection } from "./setup/flow";
 import { setupCommand } from "./setup/run";
 import { MODES } from "./ui/format";
@@ -12,6 +13,7 @@ import { syncTerminalOutput } from "./ui/term";
 
 // Minimal REPL for AgentSdkEngine (02, D10). The daemon and Telegram come later.
 // `zeta daemon` runs the Telegram daemon. `zeta setup [--full | --minimal | <section>...]` asks for the settings; the first launch without ~/.zeta/config.json offers it.
+// `zeta service install | uninstall | status | logs` runs the daemon as a systemd service (Linux).
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -29,9 +31,17 @@ if (!MODES.includes(values.mode as Mode)) {
   process.exit(1);
 }
 const [command, ...names] = positionals;
-if (command !== undefined && command !== "setup" && command !== "daemon") {
-  console.error(`unknown command: ${command}. Commands: setup, daemon`);
+if (command !== undefined && command !== "setup" && command !== "daemon" && command !== "service") {
+  console.error(`unknown command: ${command}. Commands: setup, daemon, service`);
   process.exit(1);
+}
+if (command === "service") {
+  const [action, ...rest] = names;
+  if (!(SERVICE_ACTIONS as readonly string[]).includes(action ?? "") || rest.length) {
+    console.error(`usage: zeta service ${SERVICE_ACTIONS.join(" | ")}`);
+    process.exit(1);
+  }
+  process.exit(serviceCommand(action as ServiceAction));
 }
 if (command === "daemon") {
   if (names.length || values.full || values.minimal) {
