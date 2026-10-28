@@ -1,16 +1,16 @@
-import { mediaKind, mimeOfPath, type Media } from "@zeta/core";
+import { cutText, isBinary, mediaKind, mimeOfPath, TEXT_LIMITS, type Media } from "@zeta/core";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 
 // "@path" in a prompt attaches the file content, after a policy check (05).
-// An image or a video becomes media of the turn; the engine decides what the model gets.
+// An image, a video or a PDF becomes media of the turn; the engine decides what the model gets.
 
-export const ATTACH_LIMITS = { maxLines: 500, maxChars: 100_000, maxMediaBytes: 20 * 1024 * 1024 };
+export const ATTACH_LIMITS = { ...TEXT_LIMITS, maxMediaBytes: 20 * 1024 * 1024 };
 
 export interface AttachResult {
   prompt: string;
-  /** Images and videos of the prompt. */
+  /** Images, videos and PDF files of the prompt. */
   media: Media[];
   /** One line per mention that Zeta attached or did not attach. */
   notes: string[];
@@ -27,12 +27,8 @@ function absolute(path: string, cwd: string): string {
 }
 
 function cut(text: string): { body: string; note?: string } {
-  const lines = text.split("\n");
-  let body = lines.slice(0, ATTACH_LIMITS.maxLines).join("\n");
-  if (body.length > ATTACH_LIMITS.maxChars) body = body.slice(0, ATTACH_LIMITS.maxChars);
-  if (body.length === text.length) return { body };
-  const shown = body.split("\n").length;
-  return { body, note: `truncated at line ${shown} of ${lines.length}; use Read with offset to see the rest` };
+  const { body, note } = cutText(text);
+  return note ? { body, note: `${note}; use Read with offset to see the rest` } : { body };
 }
 
 export async function attachMentions(text: string, cwd: string, check: ReadCheck): Promise<AttachResult> {
@@ -67,7 +63,7 @@ export async function attachMentions(text: string, cwd: string, check: ReadCheck
       continue;
     }
     const raw = readFileSync(path);
-    if (raw.subarray(0, 8000).includes(0)) {
+    if (isBinary(raw)) {
       notes.push(`not attached: ${mention} (binary file)`);
       continue;
     }

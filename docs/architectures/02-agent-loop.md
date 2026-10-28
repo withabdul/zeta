@@ -32,7 +32,7 @@ Rules for `ZetaEngine`:
 - Effort: `ModelRequest.effort`, sent as `reasoning_effort`. `ZetaEngineOptions.efforts(model)` lists the levels of a model; the engine sends no other level, because the API rejects it. The default sends nothing.
 - Cost: Token Plan counts a monthly quota, so `costUsd` is 0. The step and time limits of the mode stay.
 - Output limit: Alibaba gets no `max_completion_tokens` (`sendMaxTokens: false`): the limit counts the thinking, and the loop's 4096 would cut the answer. `finish_reason: "length"` with no text and no tool calls is an error, not an empty answer.
-- History is in memory only. A daemon restart loses it (ROADMAP item 2).
+- History is in memory only. A daemon restart loses it (ROADMAP item 1).
 
 ## Model roles (D9)
 
@@ -49,15 +49,20 @@ D9 stays open for the eval: which model is best per role. Until then the owner p
 
 ## Media input
 
-A turn takes a `UserInput`: the owner's text and optional `Media` (`kind` image or video, `path`, `mime`). The types are provider-neutral; each engine converts them to its provider's format. Each engine states what its model reads in `Engine.accepts` (`{ image, video }`).
+A turn takes a `UserInput`: the sender's text and optional `Media` (`kind` image, video or document, `path`, `mime`). The types are provider-neutral; each engine converts them to its provider's format. Each engine states what its model reads in `Engine.accepts` (`{ image, video, pdf? }`).
 
-`prepareInput(input, accepts, { ask, frames })` (core) runs before the turn, in queue order:
+`prepareInput(input, accepts, { ask, frames, pdfText }, { untrusted })` (core) runs before the turn, in queue order:
 
 - An image the model reads (PNG, JPEG, GIF, WebP) stays. Other image formats, or a model with no images: a note in the text.
 - A video goes as it is to a model that reads video. Else Zeta asks the sender one question for all videos of the message: "Extract up to 8 frames with ffmpeg?" Only after yes, `extractFrames` (`@zeta/runner`) takes up to 8 frames (one per second, evenly spread, max width 1280) and the model gets them as images with a note of their times. No, no answer, or an ffmpeg error: a note. The audio is never read.
-- The notes go into the text, so the model knows what it did not get. The memory writer gets the owner's own text, without the notes.
+- A document (owner decision 2026-10-28). The type comes from the first bytes, not from the name: `%PDF-` is a PDF; no NUL byte in the first 8000 bytes is text; else a note ("format not supported").
+  - A PDF of up to `PDF_PAGES_MAX` (100) pages goes as it is to a model that reads PDF (`accepts.pdf`). 100 is the Claude limit per request when the context window is under 1M tokens.
+  - Else the model gets the text of the PDF: `pdfText` (`@zeta/runner`, unpdf: PDF.js in JavaScript, no program to install). A PDF with no text (a scan) or a PDF that unpdf cannot read: a note.
+  - Text goes into the message in a `<file name="…" pages="…">` block, cut at `TEXT_LIMITS` (500 lines, 100k characters; the same limits as `@file` in the CLI). A cut block names the file with the full text (the file, or `<file>.txt` next to a PDF) so the model can read the rest with `Read`.
+  - `untrusted` (the sender is not the owner, 05): never as a PDF; the block is in `<untrusted source="document …">`, the text cannot close the block, and the cut note has no path (allowed senders have no `Read`). The result has `untrusted: true`, and the daemon puts the session in guarded mode.
+- The notes and the document blocks go into the text, so the model knows what it did not get. The memory writer gets the sender's own text, without the notes and the blocks.
 
-`AgentSdkEngine.accepts` = images, no video. Text only: the prompt stays a string. With images: one streaming-input message with base64 image blocks (the SDK takes images only in streaming input). The SDK keeps the images in its session history, so they go to the model again with each next message until `/new`; the reply after a turn with images says so. `ZetaEngine.accepts` comes from `LoopDeps.accepts` (none until a provider adapter sends media, item 4 of the roadmap).
+`AgentSdkEngine.accepts` = images and PDF, no video. Text only: the prompt stays a string. With images or PDF files: one streaming-input message with base64 image and document blocks (the SDK takes them only in streaming input). The SDK keeps them in its session history, so they go to the model again with each next message until `/new`; the reply after such a turn says so. `ZetaEngine.accepts` comes from the provider: `alibabaAccepts` gives images for vision models, no video and no PDF.
 
 ## Agent loop
 

@@ -21,17 +21,17 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 
 | Path | Status | Doc |
 | :--- | :--- | :--- |
-| `packages/core` | Engine interface, Zeta loop and `ZetaEngine`, provider interface, Zeta system prompt, tool registry, policy engine, output windowing, stubs and compaction of old history. Media input: `UserInput` (text + images and videos), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
+| `packages/core` | Engine interface, Zeta loop and `ZetaEngine`, provider interface, Zeta system prompt, tool registry, policy engine, output windowing, stubs and compaction of old history. Media input: `UserInput` (text + images, videos and documents), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: Claude Agent SDK loop with Zeta policy and tools | 02 |
 | `packages/openai` | `OpenAiProvider`: provider for OpenAI-compatible Chat Completions APIs (tool calls, images, thinking text, JSON for the memory writer). Alibaba Model Studio Token Plan: endpoint, models | 02 |
 | `packages/memory` | SQLite store (`~/.zeta/memory.db`): facts with one current value per subject, episodes with FTS5, namespaces. Tools `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Memory block (profile + related facts and episodes) per turn. Memory writer (smol model, off by default), suggestions, `USER.md` / `MEMORY.md` views, decay | 04 |
 | `packages/config` | Owner files in `~/.zeta` that the CLI and the daemon share: `config.json`, `secrets/keys.json` | — |
-| `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`, `/compact`, idle compaction), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, yes/no questions to the sender, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist, photos and videos) | 05, 06 |
+| `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`, `/compact`, idle compaction), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, yes/no questions to the sender, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist, photos, videos and documents) | 05, 06 |
 | `packages/scheduler` | Jobs in SQLite (`~/.zeta/scheduler.db`): cron (5 fields, owner's time zone) and follow-ups. Tools `schedule_task`, `list_scheduled`, `cancel_scheduled`. Heartbeat: code checks the sources, then one router call (smol model) only when there are records. Interrupt policy: quiet hours, max messages per hour, digest, mute per event type | 06 |
 | `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone, the memory writer and the compaction limits in `~/.zeta/config.json` (a change needs approval). Tools of the Zeta engine: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
-| `packages/runner` | Video frames with ffmpeg (`extractFrames`). Shell runner for `Bash`: clean environment (no API keys), time limit, output limit. No sandbox in v1 | 05, 06 |
+| `packages/runner` | Video frames with ffmpeg (`extractFrames`). PDF text with unpdf (`pdfText`). Shell runner for `Bash`: clean environment (no API keys), time limit, output limit. No sandbox in v1 | 05, 06 |
 | `packages/evals` | Placeholder | 08 |
-| `apps/cli` | Minimal REPL: `AgentSdkEngine` (Anthropic) or `ZetaEngine` (Alibaba), live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png` and `@clip.mp4` attach an image or a video), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
+| `apps/cli` | Minimal REPL: `AgentSdkEngine` (Anthropic) or `ZetaEngine` (Alibaba), live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png`, `@clip.mp4` and `@report.pdf` attach an image, a video or a PDF), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
 | `apps/daemon` | Telegram daemon: owner chats in assistant mode with memory; allowed senders in chat mode without file, shell or memory tools. Scheduler: jobs run in background sessions, results go to the owner's chat; owner commands `/jobs`, `/mute`, `/unmute`. Starts with `zeta daemon` | 01, 06 |
 
 ## Commands
@@ -158,16 +158,23 @@ Topics: each topic is a separate session, in a forum group and in a private chat
 
 Groups: Zeta answers only a message that mentions the bot (`@your_bot`), replies to the bot, or is a command (`/status`, `/status@your_bot`). Each sender has a separate session in each topic, so an allowed sender never uses the owner's session. The owner has full rights in a group: other members can read the replies, so add only groups that you trust. If the bot gets no mentions, turn off privacy mode in @BotFather (`/setprivacy`) or make the bot an admin.
 
-#### Photos and videos
+#### Photos, videos and documents
 
-The owner and allowed senders can send photos, videos and video notes. The caption is the message text; in a group, the caption must mention the bot. An album becomes one message. The daemon saves the files in `~/.zeta/media/<date>/` and removes day folders older than 7 days when it starts.
+The owner and allowed senders can send photos, videos, video notes and documents (PDF, text and code files). The caption is the message text; in a group, the caption must mention the bot. An album becomes one message. The daemon saves the files in `~/.zeta/media/<date>/` and removes day folders older than 7 days when it starts.
 
 - A bot can get files up to 20 MB. For a larger file, Zeta replies that it is too big. Send a shorter clip, or compress it first.
 - The model reads images, but not video. For a video, Zeta asks first: "Extract up to 8 frames from each video with ffmpeg?" (Yes / No buttons; only the sender can answer; no answer in 5 minutes = no). With yes, the model gets the frames as images; it does not get the audio. With no, the model gets a note that it did not get the video. Install [ffmpeg](https://ffmpeg.org) (`ffmpeg` and `ffprobe` on the PATH) for this; without it, the model gets a note.
 - Anthropic (Agent SDK): the images stay in the session and go to the model again with each next message, so they cost tokens. Send `/new` when you are done with them. The reply after a photo or video tells you this.
 - Alibaba (Zeta engine): an image goes to the model with its message and your next 3 messages. Then it becomes a text line and costs no tokens. See [Session history](#session-history).
+- Documents:
+  - A text or code file goes into the message as text.
+  - Anthropic (Agent SDK) reads a PDF of up to 100 pages as a PDF: text, tables and pictures. Like images, the PDF stays in the session until `/new`.
+  - Alibaba (Zeta engine), and a PDF of more than 100 pages, get the text of the PDF. A scanned PDF has no text: the model gets a note.
+  - A long text is cut after 500 lines. The model gets the path of the full text and can read the rest with `Read`.
+  - Other files (example: `.docx`, `.zip`) are not read: the model gets a note. A photo sent as a file is a photo.
+  - A document from an allowed sender is untrusted (05): the model gets its text only, and the session enters guarded mode.
 
-The CLI does the same: `@photo.png` or `@clip.mp4` in a prompt attaches the file after a policy check, and the video question is a `[y/N]` prompt.
+The CLI does the same: `@photo.png`, `@clip.mp4` or `@report.pdf` in a prompt attaches the file after a policy check, and the video question is a `[y/N]` prompt.
 
 #### Scheduler
 

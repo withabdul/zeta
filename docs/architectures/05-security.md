@@ -32,7 +32,7 @@ Messages from other Zeta agents have the label `agent:<id>` (09). This label is 
 
 ## Guarded mode
 
-A session enters **guarded mode** when `untrusted` content enters its context (example: a `web_fetch` result). Guarded mode stays on while that content is in the context. It ends when stubbing (03) removes the content, or when a new session starts. A compaction summary made from untrusted content keeps guarded mode on, because the summary can carry injected text.
+A session enters **guarded mode** when `untrusted` content enters its context (examples: a `web_fetch` result, a document from an allowed sender). Documents of the owner are owner content (owner decision 2026-10-28). Guarded mode stays on while that content is in the context. It ends when stubbing (03) removes the content, or when a new session starts. A compaction summary made from untrusted content keeps guarded mode on, because the summary can carry injected text.
 
 When the session is in guarded mode:
 

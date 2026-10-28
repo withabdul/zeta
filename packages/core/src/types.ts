@@ -13,9 +13,9 @@ export interface ToolCall {
   args: unknown;
 }
 
-/** An image or a video from the owner (a channel saved it to disk). */
+/** An image, a video or a document (PDF, text or code) from a sender (a channel saved it to disk). */
 export interface Media {
-  kind: "image" | "video";
+  kind: "image" | "video" | "document";
   /** Absolute path of the file. */
   path: string;
   mime: string;
@@ -33,6 +33,8 @@ export interface UserInput {
 export interface MediaSupport {
   image: boolean;
   video: boolean;
+  /** The model reads PDF files (pages as text and images). Without it, a PDF goes as its text. */
+  pdf?: boolean;
 }
 
 export type Message =
