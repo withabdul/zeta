@@ -195,6 +195,14 @@ describe("fileOf", () => {
     expect(fileOf({ video_note: { file_id: "n", file_unique_id: "n", length: 1, duration: 1 } })).toEqual({ fileId: "n", kind: "video", mime: "video/mp4", size: undefined });
     expect(fileOf({})).toBeUndefined();
   });
+
+  test("a document; a photo or video sent as a file keeps its kind", () => {
+    const doc = (mime_type?: string, file_name?: string) => ({ document: { file_id: "d", file_unique_id: "d", mime_type, file_name, file_size: 7 } });
+    expect(fileOf(doc("application/pdf", "r.pdf"))).toEqual({ fileId: "d", kind: "document", mime: "application/pdf", name: "r.pdf", size: 7 });
+    expect(fileOf(doc(undefined, "a.py"))).toMatchObject({ kind: "document", mime: "application/octet-stream" });
+    expect(fileOf(doc("image/png", "shot.png"))).toMatchObject({ kind: "image", mime: "image/png" });
+    expect(fileOf(doc("video/mp4", "c.mp4"))).toMatchObject({ kind: "video" });
+  });
 });
 
 describe("questions", () => {
@@ -267,6 +275,20 @@ describe("TelegramAdapter media", () => {
     expect(e.attachments).toHaveLength(1);
     expect(e.attachments![0]).toMatchObject({ kind: "image", mime: "image/jpeg" });
     expect(readFileSync(e.attachments![0]!.path, "utf8")).toBe("bytes of big");
+  });
+
+  test("a document: one event; the saved file keeps the extension of its name", async () => {
+    const t = fake();
+    await t.start();
+    await t.send({ document: { file_id: "doc", file_unique_id: "doc", file_name: "main.py", mime_type: "text/x-python" }, caption: "review" });
+    await t.send({ document: { file_id: "big", file_unique_id: "big", file_name: "b.pdf", file_size: MAX_DOWNLOAD_BYTES + 1 } });
+    await t.settle();
+    expect(t.downloads).toEqual(["doc"]);
+    expect(t.events).toHaveLength(1);
+    const a = t.events[0]!.attachments![0]!;
+    expect(a).toMatchObject({ kind: "document", mime: "text/x-python", name: "main.py" });
+    expect(a.path).toEndWith(".py");
+    expect(t.sent.texts[0]).toContain("The document is too big");
   });
 
   test("a caption that starts with / is not a command", async () => {

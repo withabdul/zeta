@@ -10,6 +10,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   limitsFor,
+  PDF_MIME,
   STEER_NOTE,
   type ApprovalRequest,
   type CompleteRequest,
@@ -91,14 +92,17 @@ const COMPLETE_MAX_TURNS = 3;
 const COMPLETE_MAX_USD = 0.1;
 
 /**
- * The prompt of a turn. Text only: a string, as before. With images: one streaming-input message
- * with base64 image blocks (the SDK takes images only in streaming input).
+ * The prompt of a turn. Text only: a string, as before. With images or PDF files: one streaming-input
+ * message with base64 image and document blocks (the SDK takes them only in streaming input).
  */
 export async function turnPrompt(text: string, media: Media[] = []): Promise<string | AsyncIterable<SDKUserMessage>> {
-  const images = media.filter((m) => m.kind === "image");
-  if (!images.length) return text;
+  const files = media.filter((m) => m.kind === "image" || (m.kind === "document" && m.mime === PDF_MIME));
+  if (!files.length) return text;
   const blocks = await Promise.all(
-    images.map(async (m) => ({ type: "image" as const, source: { type: "base64" as const, media_type: m.mime, data: await readFile(m.path, "base64") } })),
+    files.map(async (m) => ({
+      type: m.kind === "image" ? ("image" as const) : ("document" as const),
+      source: { type: "base64" as const, media_type: m.mime, data: await readFile(m.path, "base64") },
+    })),
   );
   const message = {
     type: "user",
@@ -112,9 +116,9 @@ export async function turnPrompt(text: string, media: Media[] = []): Promise<str
 
 export class AgentSdkEngine implements Engine, Completer {
   readonly name = "claude-agent-sdk";
-  /** Claude reads images (PNG, JPEG, GIF, WebP), not video. */
-  readonly accepts: MediaSupport = { image: true, video: false };
-  /** The SDK keeps images in its history: they go again with each next message. */
+  /** Claude reads images (PNG, JPEG, GIF, WebP) and PDF files, not video. */
+  readonly accepts: MediaSupport = { image: true, video: false, pdf: true };
+  /** The SDK keeps images and PDF files in its history: they go again with each next message. */
   readonly keepsMedia = true;
   /** The model for the next turn. Undefined = the SDK default. */
   model: string | undefined;

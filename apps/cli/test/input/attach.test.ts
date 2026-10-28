@@ -30,6 +30,13 @@ describe("attachMentions", () => {
     expect(r.notes).toEqual(["not attached: cat.PNG (outside the project)"]);
   });
 
+  test("a PDF becomes a document, not a binary file", async () => {
+    writeFileSync(join(dir, "report.pdf"), Buffer.from("%PDF-1.4\n\0"));
+    const r = await attachMentions("sum @report.pdf", dir, allow);
+    expect(r.media).toEqual([{ kind: "document", path: join(dir, "report.pdf"), mime: "application/pdf", name: "report.pdf" }]);
+    expect(r.notes).toEqual(["attached document: report.pdf"]);
+  });
+
   test("other binary files are not attached", async () => {
     const r = await attachMentions("@blob.bin", dir, allow);
     expect(r.media).toEqual([]);

@@ -32,9 +32,12 @@ import {
   type Completer,
   type Compactor,
   type Engine,
+  type MediaSupport,
   type Mode,
+  type PrepareDeps,
   type ToolSpec,
   type TurnResult,
+  type UserInput,
   type ZetaEngineOptions,
 } from "@zeta/core";
 import { Approvals, Questions, SessionManager, SessionStore, TelegramAdapter, type Command, type InboundEvent } from "@zeta/gateway";
@@ -53,7 +56,7 @@ import {
   type HeartbeatSource,
   type ScheduledRun,
 } from "@zeta/scheduler";
-import { extractFrames } from "@zeta/runner";
+import { extractFrames, pdfText } from "@zeta/runner";
 import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
 import { engineTools, globTool, guestTools, settingsTools } from "@zeta/tools";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -204,12 +207,12 @@ export class Daemon {
       newSession: (e) => newSession(e, cwd, preferenceMap(this.memory)),
       prefs: () => preferenceMap(this.memory),
       prepare: async (e, s, input) => {
-        const { input: next, notes } = await prepareInput(input, this.engineFor(s).accepts, {
+        const deps: PrepareDeps = {
           ask: (text) => this.questions.request({ conversationId: e.conversationId, senderId: e.sender.id, text }),
           frames: (video) => extractFrames(video, mediaDayDir(mediaDir)),
-        });
-        for (const n of notes) o.log(`media: ${n}`);
-        return next;
+          pdfText,
+        };
+        return prepareTurn(s, input, this.engineFor(s).accepts, deps, o.log);
       },
       runTurn: (s, input, signal) => this.engineFor(s).runTurn(s, input, signal),
       afterTurn: (s, ownerText, r) => {
@@ -450,6 +453,17 @@ export function ownerChat(owner: number, origin?: string): string {
 }
 
 /** Owner chats run in assistant mode. Allowed senders run in chat mode: the mode mask removes file and shell tools (02). */
+/**
+ * The input of a turn for the engine (prepareInput). Documents of allowed senders are external
+ * content (05): their text is untrusted, and the session enters guarded mode.
+ */
+export async function prepareTurn(s: Session, input: UserInput, accepts: MediaSupport, deps: PrepareDeps, log: (line: string) => void): Promise<UserInput> {
+  const r = await prepareInput(input, accepts, deps, { untrusted: s.trust !== "owner" });
+  for (const n of r.notes) log(`media: ${n}`);
+  if (r.untrusted) s.guarded = true;
+  return r.input;
+}
+
 export function newSession(e: InboundEvent, cwd: string, prefs: Map<string, string>): Session {
   const owner = e.sender.trust === "owner";
   const mode: Mode = owner ? "assistant" : "chat";

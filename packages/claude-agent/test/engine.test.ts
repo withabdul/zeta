@@ -143,7 +143,7 @@ describe("AgentSdkEngine", () => {
       }) as unknown as typeof query;
       const s = new Session("s1", "assistant", process.cwd());
       const e = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn });
-      expect(e.accepts).toEqual({ image: true, video: false });
+      expect(e.accepts).toEqual({ image: true, video: false, pdf: true });
       const r = await e.runTurn(s, { text: "what is this?", media: [photo] });
       expect(r.text).toBe("a cat");
       const sent: SDKUserMessage[] = [];
@@ -162,6 +162,23 @@ describe("AgentSdkEngine", () => {
   test("turnPrompt: text only stays a string; a video is not sent", async () => {
     expect(await turnPrompt("hi")).toBe("hi");
     expect(await turnPrompt("hi", [{ kind: "video", path: "/x.mp4", mime: "video/mp4" }])).toBe("hi");
+  });
+
+  test("turnPrompt: a PDF goes as a base64 document block", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "zeta-pdf-"));
+    try {
+      const path = join(dir, "a.pdf");
+      writeFileSync(path, "%PDF-1.4 bytes");
+      const prompt = await turnPrompt("read it", [{ kind: "document", path, mime: "application/pdf" }]);
+      const sent: SDKUserMessage[] = [];
+      for await (const m of prompt as AsyncIterable<SDKUserMessage>) sent.push(m);
+      expect((sent[0]!.message.content as unknown[])[1]).toEqual({
+        type: "document",
+        source: { type: "base64", media_type: "application/pdf", data: Buffer.from("%PDF-1.4 bytes").toString("base64") },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("max turns maps to a budget stop", async () => {

@@ -1,9 +1,9 @@
-import { extOf, type Media, type Trust } from "@zeta/core";
+import { extOf, mediaKind, type Media, type Trust } from "@zeta/core";
 import { Bot, GrammyError, InlineKeyboard } from "grammy";
 import type { Message } from "grammy/types";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { parseApproval } from "./approvals";
 import { parseQuestion } from "./questions";
 import { splitText } from "./split";
@@ -27,7 +27,7 @@ export interface TelegramOptions {
   onStopped?: (error: unknown) => void;
   /** Wait before polling again after a conflict. Test seam. */
   conflictRetryMs?: number;
-  /** Folder for photos and videos (a subfolder per day). Undefined = ~/.zeta/media. */
+  /** Folder for photos, videos and documents (a subfolder per day). Undefined = ~/.zeta/media. */
   mediaDir?: string;
   /** Downloads a file by its Telegram file ID. Test seam. */
   download?: (fileId: string) => Promise<Uint8Array>;
@@ -39,7 +39,7 @@ export interface TelegramOptions {
 export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 const ALBUM_MS = 1_500;
 
-/** A photo or video in a Telegram message, before the download. */
+/** A photo, video or document in a Telegram message, before the download. */
 export interface TelegramFile {
   fileId: string;
   kind: Media["kind"];
@@ -49,16 +49,26 @@ export interface TelegramFile {
   size?: number;
 }
 
-type MediaMessage = Pick<Message, "photo" | "video" | "video_note">;
+type MediaMessage = Pick<Message, "photo" | "video" | "video_note" | "document">;
 
-/** The photo or video of a message. A photo comes in more sizes: the largest is the last. */
+/**
+ * The photo, video or document of a message. A photo comes in more sizes: the largest is the last.
+ * A photo or video sent as a file (no compression) is a document with an image or video MIME type.
+ */
 export function fileOf(m: MediaMessage): TelegramFile | undefined {
   const photo = m.photo?.at(-1);
   if (photo) return { fileId: photo.file_id, kind: "image", mime: "image/jpeg", size: photo.file_size };
   if (m.video) return { fileId: m.video.file_id, kind: "video", mime: m.video.mime_type ?? "video/mp4", name: m.video.file_name, size: m.video.file_size };
   if (m.video_note) return { fileId: m.video_note.file_id, kind: "video", mime: "video/mp4", size: m.video_note.file_size };
+  const d = m.document;
+  if (d) {
+    const mime = d.mime_type ?? "application/octet-stream";
+    return { fileId: d.file_id, kind: mediaKind(mime) ?? "document", mime, name: d.file_name, size: d.file_size };
+  }
   return undefined;
 }
+
+const WHAT: Record<Media["kind"], string> = { image: "photo", video: "video", document: "document" };
 
 /** What the adapter reads from a Telegram message. */
 export interface TelegramText {
@@ -191,7 +201,7 @@ export class TelegramAdapter implements ChannelAdapter {
       if (this.chains.has(ctx.chat.id)) this.emit(ctx.chat.id, async () => e, onEvent);
       else onEvent(e);
     });
-    bot.on(["message:photo", "message:video", "message:video_note"], (ctx) => this.media(ctx.message, ctx.me, onEvent));
+    bot.on(["message:photo", "message:video", "message:video_note", "message:document"], (ctx) => this.media(ctx.message, ctx.me, onEvent));
     bot.on("callback_query:data", async (ctx) => {
       const question = parseQuestion(ctx.callbackQuery.data);
       if (question) {
@@ -267,7 +277,7 @@ export class TelegramAdapter implements ChannelAdapter {
     return e;
   }
 
-  /** A photo or video. The messages of an album become one event. */
+  /** A photo, video or document. The messages of an album become one event. */
   private media(m: Message, me: { id: number; username: string }, onEvent: (e: InboundEvent) => void) {
     if (!m.media_group_id) return this.emit(m.chat.id, () => this.mediaEvent([m], me), onEvent);
     const key = `${m.chat.id}:${m.media_group_id}`;
@@ -309,7 +319,7 @@ export class TelegramAdapter implements ChannelAdapter {
     for (const m of messages) {
       const f = fileOf(m);
       if (!f) continue;
-      const what = f.kind === "image" ? "photo" : "video";
+      const what = WHAT[f.kind];
       if ((f.size ?? 0) > MAX_DOWNLOAD_BYTES) {
         await this.notice(e.conversationId, `The ${what} is too big: a bot can get files up to 20 MB.${f.kind === "video" ? " Send a shorter clip, or compress it first." : ""}`);
         continue;
@@ -344,7 +354,9 @@ export class TelegramAdapter implements ChannelAdapter {
   private save(data: Uint8Array, m: Message, f: TelegramFile): Media {
     const dir = join(this.o.mediaDir ?? join(homedir(), ".zeta", "media"), new Date().toISOString().slice(0, 10));
     mkdirSync(dir, { recursive: true });
-    const path = join(dir, `${m.chat.id}-${m.message_id}.${extOf(f.mime)}`);
+    // A document keeps the extension of its name (example: .py), so a type check and Read work.
+    const ext = (f.kind === "document" && f.name ? extname(f.name).slice(1).replace(/[^a-z0-9]/gi, "") : "") || extOf(f.mime);
+    const path = join(dir, `${m.chat.id}-${m.message_id}.${ext}`);
     writeFileSync(path, data);
     return f.name ? { kind: f.kind, path, mime: f.mime, name: f.name } : { kind: f.kind, path, mime: f.mime };
   }

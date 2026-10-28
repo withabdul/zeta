@@ -21,17 +21,17 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 
 | Lokasi | Status | Dokumen |
 | :--- | :--- | :--- |
-| `packages/core` | Antarmuka *engine*, *loop* Zeta dan `ZetaEngine`, antarmuka penyedia model, *system prompt* Zeta, registri *tool*, *policy engine*, pemotongan keluaran, serta *stub* dan *compaction* history lama. Input media: `UserInput` (teks + gambar dan video), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
+| `packages/core` | Antarmuka *engine*, *loop* Zeta dan `ZetaEngine`, antarmuka penyedia model, *system prompt* Zeta, registri *tool*, *policy engine*, pemotongan keluaran, serta *stub* dan *compaction* history lama. Input media: `UserInput` (teks + gambar, video, dan dokumen), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: *loop* Claude Agent SDK dengan kebijakan dan *tool* Zeta | 02 |
 | `packages/openai` | `OpenAiProvider`: penyedia untuk API Chat Completions yang kompatibel dengan OpenAI (*tool call*, gambar, teks *thinking*, JSON untuk *memory writer*). Alibaba Model Studio Token Plan: *endpoint* dan daftar model | 02 |
 | `packages/memory` | Penyimpanan SQLite (`~/.zeta/memory.db`): fakta dengan satu nilai berlaku per subjek, episode dengan FTS5, namespace. Tool `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Blok memori (profil + fakta dan episode terkait) di setiap giliran. Memory writer (model smol, mati secara bawaan), saran, tampilan `USER.md` / `MEMORY.md`, decay | 04 |
 | `packages/config` | Berkas pemilik di `~/.zeta` yang dipakai bersama oleh CLI dan *daemon*: `config.json`, `secrets/keys.json` | — |
-| `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`, `/compact`, *compaction* saat idle), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, pertanyaan ya/tidak ke pengirim, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan, foto dan video) | 05, 06 |
+| `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`, `/compact`, *compaction* saat idle), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, pertanyaan ya/tidak ke pengirim, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan, foto, video, dan dokumen) | 05, 06 |
 | `packages/scheduler` | Job di SQLite (`~/.zeta/scheduler.db`): cron (5 field, zona waktu pemilik) dan *follow-up*. Tool `schedule_task`, `list_scheduled`, `cancel_scheduled`. *Heartbeat*: kode memeriksa sumber dulu, lalu satu panggilan *router* (model smol) hanya jika ada catatan. *Interrupt policy*: jam tenang, batas pesan per jam, *digest*, dan *mute* per tipe event | 06 |
 | `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git. `settings_get` / `settings_set`: zona waktu pemilik, *memory writer*, dan batas *compaction* di `~/.zeta/config.json` (perubahan butuh persetujuan). *Tool* untuk Zeta *engine*: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
-| `packages/runner` | Frame video dengan ffmpeg (`extractFrames`). *Shell runner* untuk `Bash`: *environment* bersih (tanpa API key), batas waktu, batas keluaran. Tanpa *sandbox* pada versi 1 | 05, 06 |
+| `packages/runner` | Frame video dengan ffmpeg (`extractFrames`). Teks PDF dengan unpdf (`pdfText`). *Shell runner* untuk `Bash`: *environment* bersih (tanpa API key), batas waktu, batas keluaran. Tanpa *sandbox* pada versi 1 | 05, 06 |
 | `packages/evals` | Belum diisi | 08 |
-| `apps/cli` | REPL sederhana: `AgentSdkEngine` (Anthropic) atau `ZetaEngine` (Alibaba), saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png` dan `@klip.mp4` melampirkan gambar atau video), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata, input multibaris | 02, 04, 05, 06 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine` (Anthropic) atau `ZetaEngine` (Alibaba), saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png`, `@klip.mp4`, dan `@laporan.pdf` melampirkan gambar, video, atau PDF), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata, input multibaris | 02, 04, 05, 06 |
 | `apps/daemon` | *Daemon* Telegram: obrolan pemilik memakai mode assistant dengan memori; pengirim yang diizinkan memakai mode chat tanpa *tool* berkas, *shell*, atau memori. *Scheduler*: job berjalan di sesi *background*, hasilnya dikirim ke obrolan pemilik; perintah pemilik `/jobs`, `/mute`, `/unmute`. Dijalankan dengan `zeta daemon` | 01, 06 |
 
 ## Perintah
@@ -158,16 +158,23 @@ Saat Zeta bekerja, obrolan menampilkan "typing". Balasan dikirim sebagai *rich m
 
 Grup: Zeta hanya menjawab pesan yang menyebut bot (`@bot_kamu`), membalas pesan bot, atau berupa perintah (`/status`, `/status@bot_kamu`). Setiap pengirim punya sesi sendiri di setiap *topic*, jadi pengirim yang diizinkan tidak pernah memakai sesi pemilik. Pemilik punya hak penuh di grup: anggota lain bisa membaca balasannya, jadi tambahkan hanya grup yang kamu percaya. Jika bot tidak menerima *mention*, matikan *privacy mode* di @BotFather (`/setprivacy`) atau jadikan bot admin.
 
-#### Foto dan video
+#### Foto, video, dan dokumen
 
-Pemilik dan pengirim yang diizinkan bisa mengirim foto, video, dan *video note*. *Caption* menjadi teks pesan; di grup, *caption* harus menyebut bot. Satu album menjadi satu pesan. *Daemon* menyimpan berkas di `~/.zeta/media/<tanggal>/` dan menghapus folder hari yang lebih tua dari 7 hari saat *daemon* mulai.
+Pemilik dan pengirim yang diizinkan bisa mengirim foto, video, *video note*, dan dokumen (PDF, berkas teks, dan berkas kode). *Caption* menjadi teks pesan; di grup, *caption* harus menyebut bot. Satu album menjadi satu pesan. *Daemon* menyimpan berkas di `~/.zeta/media/<tanggal>/` dan menghapus folder hari yang lebih tua dari 7 hari saat *daemon* mulai.
 
 - Bot hanya bisa mengambil berkas sampai 20 MB. Untuk berkas yang lebih besar, Zeta membalas bahwa berkas terlalu besar. Kirim klip yang lebih pendek, atau kompres dulu.
 - Model bisa membaca gambar, tapi tidak bisa membaca video. Untuk video, Zeta bertanya dulu: "Extract up to 8 frames from each video with ffmpeg?" (tombol Yes / No; hanya pengirim yang bisa menjawab; tanpa jawaban dalam 5 menit = tidak). Jika ya, model menerima frame sebagai gambar; audio tidak dibaca. Jika tidak, model menerima catatan bahwa video tidak dibaca. Untuk ini, install [ffmpeg](https://ffmpeg.org) (`ffmpeg` dan `ffprobe` ada di PATH); tanpa ffmpeg, model menerima catatan.
 - Anthropic (Agent SDK): gambar tetap ada di sesi dan dikirim lagi ke model di setiap pesan berikutnya, jadi gambar memakan token. Kirim `/new` setelah selesai dengan gambar itu. Balasan setelah foto atau video mengingatkan hal ini.
 - Alibaba (Zeta *engine*): gambar dikirim ke model bersama pesannya dan 3 pesan kamu berikutnya. Setelah itu gambar diganti satu baris teks dan tidak memakan token lagi. Lihat [History sesi](#history-sesi).
+- Dokumen:
+  - Berkas teks atau kode masuk ke pesan sebagai teks.
+  - Anthropic (Agent SDK) membaca PDF sampai 100 halaman sebagai PDF: teks, tabel, dan gambar. Sama seperti gambar, PDF tetap ada di sesi sampai `/new`.
+  - Alibaba (Zeta *engine*), dan PDF yang lebih dari 100 halaman, menerima teks dari PDF. PDF hasil *scan* tidak punya teks: model menerima catatan.
+  - Teks yang panjang dipotong setelah 500 baris. Model menerima *path* teks lengkapnya dan bisa membaca sisanya dengan `Read`.
+  - Berkas lain (contoh: `.docx`, `.zip`) tidak dibaca: model menerima catatan. Foto yang dikirim sebagai berkas tetap dianggap foto.
+  - Dokumen dari pengirim yang diizinkan dianggap *untrusted* (05): model hanya menerima teksnya, dan sesi masuk *guarded mode*.
 
-CLI bekerja dengan cara yang sama: `@foto.png` atau `@klip.mp4` di *prompt* melampirkan berkas setelah lolos pemeriksaan kebijakan, dan pertanyaan video muncul sebagai *prompt* `[y/N]`.
+CLI bekerja dengan cara yang sama: `@foto.png`, `@klip.mp4`, atau `@laporan.pdf` di *prompt* melampirkan berkas setelah lolos pemeriksaan kebijakan, dan pertanyaan video muncul sebagai *prompt* `[y/N]`.
 
 #### *Scheduler*
 

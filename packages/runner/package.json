@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "dependencies": {
-    "@zeta/core": "workspace:*"
+    "@zeta/core": "workspace:*",
+    "unpdf": "^1.9.1"
   }
 }

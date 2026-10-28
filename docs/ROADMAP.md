@@ -11,7 +11,7 @@ Status date: 2026-10-28. Design: [architectures/](architectures/README.md).
 - `packages/memory`: steps 1 and 2 of item 6 below.
 - `apps/cli`: REPL, `/model`, `/effort`, `@file` hints, markdown render, transcript (Ctrl+O), steer and queue while the agent works, global `zeta` command.
 - `zeta daemon` (Telegram daemon), `zeta setup [--full | --minimal | <section>...]` (sections: provider, model, roles, memory, steer, gateway, scheduler) and a first-launch offer: provider and key, default model, memory writer; Full adds model roles, steer, Telegram and the scheduler. Alt+Backspace and Ctrl+Backspace delete a word in the input.
-- Photos and videos (owner decision 2026-10-27, Telegram and CLI; details in 02 "Media input" and 06 "Photos and videos"):
+- Photos and videos (owner decision 2026-10-27, Telegram and CLI; details in 02 "Media input" and 06 "Photos, videos and documents"):
   - Provider-neutral input: `UserInput` (text + `Media`), `Engine.accepts`, `prepareInput` in core. `AgentSdkEngine` sends images as base64 blocks in streaming input.
   - Telegram: photos, videos, video notes, captions, albums; owner and allowed senders. Max 20 MB per file (Bot API). Files in `~/.zeta/media/<date>/`, removed after 7 days.
   - Video: the model cannot read it, so Zeta asks the sender first (buttons in Telegram, `[y/N]` in the CLI). Only after yes: up to 8 frames with ffmpeg (`@zeta/runner`). No audio.
@@ -33,6 +33,11 @@ Status date: 2026-10-28. Design: [architectures/](architectures/README.md).
   - Old media become text after 3 turns. Above half the limit: stubs for old long tool outputs (with a `read_output` handle) and no old reasoning.
   - Compaction into a summary (smol model; the default model when the smol window is smaller) at `session.compactPercent` (70) of the window, after `session.idleHours` (6) without a message, and with `/compact`. The daemon checks idle sessions every 10 minutes. `settings_set` changes both limits.
   - The `/new` hint after images shows only for the Agent SDK engine (`Engine.keepsMedia`).
+- Documents in Telegram and the CLI (owner decision 2026-10-28; details in 02 "Media input" and 06 "Photos, videos and documents"):
+  - `Media.kind` `document`; `MediaSupport.pdf`. Telegram `message:document`; a photo or video sent as a file keeps its kind. CLI `@report.pdf`.
+  - PDF: native + text. The Agent SDK engine gets a PDF of up to 100 pages as a `document` block; the Zeta engine and longer PDFs get the text (`pdfText`, unpdf in `@zeta/runner`). A scan or another binary format: a note.
+  - Text and code files go into the text. Cut at 500 lines / 100k characters; the note names the file with the full text for `Read`. Shared helpers `cutText` and `isBinary` in core (also for CLI `@file`).
+  - Documents of allowed senders: `<untrusted>` blocks, text only, and the session enters guarded mode (`prepareTurn` in the daemon). Owner documents are owner content.
 
 ## Next
 
@@ -40,7 +45,7 @@ Items that need paid API usage are marked **($)**.
 
 Priority now (owner decision 2026-10-27). These go before the other open steps; the items below keep their full lists:
 
-1. ~~Files and images~~: photos and videos are done (see Done). Documents are in item 1.
+1. ~~Files and images~~: photos, videos and documents are done (see Done).
 2. ~~Multiline input in the REPL~~: done (see Done).
 3. Then the other open steps, in the order of the items below.
 
@@ -79,7 +84,7 @@ Next steps:
 - More heartbeat sources and triggers (webhook, file change, calendar, email).
 - Background tasks and `/tasks` (needs subagents, 07).
 - ~~Idle session compaction~~: done (see Done). Zeta-engine history in SQLite: not planned (owner decision 2026-10-28: no resume after a restart).
-- Documents in Telegram and the CLI: PDF, text and code files (photos and videos are done).
+- ~~Documents in Telegram and the CLI~~: done (see Done). Open: Office files (`.docx`, `.xlsx`), and text of scanned PDFs (OCR).
 - Voice messages and the audio of videos (needs speech-to-text).
 - Video for engines whose model reads video (`accepts.video`): send the file, no frames.
 - Files larger than 20 MB: a local Bot API server (up to 2 GB). The owner runs `telegram-bot-api` with an `api_id` / `api_hash`; Zeta gets a config value for its URL.

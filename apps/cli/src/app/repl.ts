@@ -1,7 +1,7 @@
 import { checkTool } from "@zeta/claude-agent";
 import { mediaDayDir } from "@zeta/config";
 import { contextLine, MEDIA_HINT, prepareInput, ZetaEngine } from "@zeta/core";
-import { extractFrames } from "@zeta/runner";
+import { extractFrames, pdfText } from "@zeta/runner";
 import { attachMentions } from "../input/attach";
 import { liveInput, readLine } from "../input/editor";
 import { parseCommand, resultLine } from "../ui/format";
@@ -74,6 +74,7 @@ async function runTurn(app: App, prompt: string, text: string) {
   const { input, notes } = await prepareInput({ text: attached.prompt, media: attached.media }, engine.accepts, {
     ask: screen.ask,
     frames: (video) => extractFrames(video, mediaDayDir()),
+    pdfText,
   });
   notes.forEach((n) => console.log(dim(n)));
   app.turnText = false;

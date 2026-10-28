@@ -28,15 +28,16 @@ The adapter formats output to the channel limits (split long messages, convert m
 
 First adapters: CLI and Telegram (owner decision D10).
 
-### Photos and videos (Telegram)
+### Photos, videos and documents (Telegram)
 
-- The adapter takes `photo` (the largest size), `video` and `video_note`. The caption is the text; in a group, the caption follows the same rules as text (mention, reply, command). A caption that starts with `/` is not a command when the message has a file.
+- The adapter takes `photo` (the largest size), `video`, `video_note` and `document`. A document with an image or video MIME type (a photo or video sent as a file) is an image or a video; other documents are `document` (02, Media input). A document file keeps the extension of its name. The caption is the text; in a group, the caption follows the same rules as text (mention, reply, command). A caption that starts with `/` is not a command when the message has a file.
 - The sender check comes before the download: files of unknown senders are never downloaded (05).
 - Download: `getFile`, then the file URL. The URL has the bot token, so it never goes in a log line or an error. Max 20 MB (Bot API limit): a larger file gets a notice and no turn. A local Bot API server (up to 2 GB) is on the roadmap.
 - Files go to `~/.zeta/media/<YYYY-MM-DD>/<chat>-<message>.<ext>`. The daemon removes day folders older than 7 days at start. The engine session keeps its own copy of the images until `/new`.
 - An album (same `media_group_id`) becomes one event when no message of it came for 1.5 s.
 - Events of one chat go out in message order: a text sent after a photo waits for the photo's download.
 - The session manager calls `prepare` (02, Media input) before the turn, without "typing" while a question waits. `/stop` while a question waits stops the turn.
+- Documents of allowed senders are untrusted (05): `prepareTurn` in the daemon passes `untrusted` and puts the session in guarded mode.
 
 ### Questions to the sender
 
