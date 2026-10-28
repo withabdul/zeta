@@ -32,7 +32,7 @@ Rules for `ZetaEngine`:
 - Effort: `ModelRequest.effort`, sent as `reasoning_effort`. `ZetaEngineOptions.efforts(model)` lists the levels of a model; the engine sends no other level, because the API rejects it. The default sends nothing.
 - Cost: Token Plan counts a monthly quota, so `costUsd` is 0. The step and time limits of the mode stay.
 - Output limit: Alibaba gets no `max_completion_tokens` (`sendMaxTokens: false`): the limit counts the thinking, and the loop's 4096 would cut the answer. `finish_reason: "length"` with no text and no tool calls is an error, not an empty answer.
-- History is in memory only. A daemon restart loses it (ROADMAP item 2).
+- History is in memory only. A daemon restart loses it (ROADMAP item 1).
 
 ## Model roles (D9)
 
@@ -57,7 +57,7 @@ A turn takes a `UserInput`: the owner's text and optional `Media` (`kind` image 
 - A video goes as it is to a model that reads video. Else Zeta asks the sender one question for all videos of the message: "Extract up to 8 frames with ffmpeg?" Only after yes, `extractFrames` (`@zeta/runner`) takes up to 8 frames (one per second, evenly spread, max width 1280) and the model gets them as images with a note of their times. No, no answer, or an ffmpeg error: a note. The audio is never read.
 - The notes go into the text, so the model knows what it did not get. The memory writer gets the owner's own text, without the notes.
 
-`AgentSdkEngine.accepts` = images, no video. Text only: the prompt stays a string. With images: one streaming-input message with base64 image blocks (the SDK takes images only in streaming input). The SDK keeps the images in its session history, so they go to the model again with each next message until `/new`; the reply after a turn with images says so. `ZetaEngine.accepts` comes from `LoopDeps.accepts` (none until a provider adapter sends media, item 4 of the roadmap).
+`AgentSdkEngine.accepts` = images, no video. Text only: the prompt stays a string. With images: one streaming-input message with base64 image blocks (the SDK takes images only in streaming input). The SDK keeps the images in its session history, so they go to the model again with each next message until `/new`; the reply after a turn with images says so. `ZetaEngine.accepts` comes from `LoopDeps.accepts` (none until a provider adapter sends media, item 3 of the roadmap).
 
 ## Agent loop
 

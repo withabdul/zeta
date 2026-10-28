@@ -8,7 +8,7 @@ Status date: 2026-10-28. Design: [architectures/](architectures/README.md).
 - `packages/core`: engine interface, Zeta loop, provider interface, tool registry, policy engine, output windowing, loop guard, budget.
 - `packages/claude-agent`: `AgentSdkEngine` with the Zeta system prompt, policy and tools.
 - `packages/tools`: Glob tool that reads `.gitignore` outside git repositories.
-- `packages/memory`: steps 1 and 2 of item 1 below.
+- `packages/memory`: steps 1 and 2 of item 6 below.
 - `apps/cli`: REPL, `/model`, `/effort`, `@file` hints, markdown render, transcript (Ctrl+O), steer and queue while the agent works, global `zeta` command.
 - `zeta daemon` (Telegram daemon), `zeta setup [--full | --minimal | <section>...]` (sections: provider, model, roles, memory, steer, gateway, scheduler) and a first-launch offer: provider and key, default model, memory writer; Full adds model roles, steer, Telegram and the scheduler. Alt+Backspace and Ctrl+Backspace delete a word in the input.
 - Photos and videos (owner decision 2026-10-27, Telegram and CLI; details in 02 "Media input" and 06 "Photos and videos"):
@@ -40,33 +40,11 @@ Items that need paid API usage are marked **($)**.
 
 Priority now (owner decision 2026-10-27). These go before the other open steps; the items below keep their full lists:
 
-1. ~~Files and images~~: photos and videos are done (see Done). Documents are in item 2.
+1. ~~Files and images~~: photos and videos are done (see Done). Documents are in item 1.
 2. ~~Multiline input in the REPL~~: done (see Done).
 3. Then the other open steps, in the order of the items below.
 
-### 1. Memory — `packages/memory` (04)
-
-Step 1 (done):
-- SQLite store (`bun:sqlite`) at `~/.zeta/memory.db`: `facts` and `episodes` tables, FTS5 index, namespaces.
-- One current value per subject, enforced by the unique index (P19).
-- Tools: `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Change and forget need owner approval.
-- Profile block in the per-turn context. `Session.prefs` filled from owner preferences.
-- `/memory` CLI command to list, set, forget and show history.
-
-Step 2 (done):
-- Model roles `default`, `smol` (and `vision`, removed later with photo and video input), set in the `/model` picker (`r` changes the role).
-- One-shot structured model call (`AgentSdkEngine.complete`).
-- Memory writer with the smol model, off by default (`/memory auto on`). Episodes. Suggestions for changed values (`/memory review`, `accept`, `reject`).
-- Read path: profile + targeted facts and episodes by words of the owner message.
-- Views: `/memory export` and `/memory import` for `USER.md` and `MEMORY.md`.
-- Decay of weak inferred facts at CLI start.
-
-Next steps:
-- Deep read tier (needs subagents, 07).
-- Episode merge into monthly summaries (needs a model call).
-- Preference binding in tool defaults (needs tools with preference arguments, from the gateway).
-
-### 2. Gateway and Telegram — `packages/gateway`, `packages/scheduler`, `apps/daemon` (06, D10)
+### 1. Gateway and Telegram — `packages/gateway`, `packages/scheduler`, `apps/daemon` (06, D10)
 
 Step 1 (done):
 - `packages/config`: `~/.zeta/config.json` and keys, shared by the CLI and the daemon.
@@ -109,7 +87,7 @@ Next steps:
 - CLI as a client of the daemon.
 - Session management: done for the Zeta engine (see Done). Open: explicit cache markers (`cache_control`) for Alibaba models that support them, after the owner measures the cached percent; per-model `context_strategy: reset` (03).
 
-### 3. CLI and tools polish — `apps/cli`, `packages/tools`
+### 2. CLI and tools polish — `apps/cli`, `packages/tools`
 
 - More tools in `packages/tools`.
 - Fixes found in daily use.
@@ -129,7 +107,7 @@ Next steps:
     - `packages/scheduler/src/scheduler.ts` (328 lines): the notice and digest text functions in their own file.
   - Keep as they are: `packages/memory/src/store.ts` (411 lines) is one SQLite store with one job; a split gives no gain.
 
-### 4. Second engine — Zeta loop over the Messages API (02, D11) **($)**
+### 3. Second engine — Zeta loop over the Messages API (02, D11) **($)**
 
 The Zeta engine runs now with Alibaba (see Done). Open:
 - Provider adapter for the Anthropic Messages API (with prompt cache breakpoints).
@@ -138,7 +116,7 @@ The Zeta engine runs now with Alibaba (see Done). Open:
 - A manual test of the Alibaba provider with a Token Plan key (none yet).
 - Needs a paid API key to test.
 
-### 5. Skills, skill learning and `/journey` — `packages/skills`, `apps/cli` (04, 07)
+### 4. Skills, skill learning and `/journey` — `packages/skills`, `apps/cli` (04, 07)
 
 Owner decision 2026-10-27. Before the eval harness. `/journey` shows what Zeta learned over time (like `/journey` in Hermes). CLI only.
 
@@ -161,7 +139,7 @@ Step 4: `/journey` with skills:
 - Skills by date and category, with status (draft, approved, rejected).
 - Links between skills and memory items (a skill draft keeps the facts and episodes of its session).
 
-### 6. Subagents and agent lineage — `packages/agents` (07, 09)
+### 5. Subagents and agent lineage — `packages/agents` (07, 09)
 
 Owner decision 2026-10-27. After skills, before the eval harness. This item gives success criteria 2–4 of 00: Zeta orchestrates, creates agents, and runs agents alone or under a parent.
 
@@ -176,8 +154,8 @@ Step 1: ephemeral subagents (07):
 - The child inherits guarded mode. A child that reads untrusted content puts the parent in guarded mode.
 
 Step 2: work that waits for subagents:
-- Memory deep read tier (item 1).
-- Background tasks and `/tasks` (item 2).
+- Memory deep read tier (item 6).
+- Background tasks and `/tasks` (item 1).
 - Roles editor and evaluator (07), each with an on/off flag (principle 9).
 
 Step 3: persistent agents (09):
@@ -190,6 +168,30 @@ Step 4: permissions and messages (09):
 - `request_permission`: code check first, then the parent decides; guarded mode or a missing cap goes to the owner. Scope and expiry (default 7 days, or lifetime, D6). Revoke cascades.
 - Mailbox in SQLite: `InboundEvent` with `kind: "agent_message"`, trust label `agent:<id>`. Guarded mode passes with messages.
 - Independent mode: own schedule and own Telegram topic with the owner.
+
+### 6. Memory — `packages/memory` (04)
+
+Owner decision 2026-10-28: the open memory steps go after subagents (item 5). The deep read tier needs subagents.
+
+Step 1 (done):
+- SQLite store (`bun:sqlite`) at `~/.zeta/memory.db`: `facts` and `episodes` tables, FTS5 index, namespaces.
+- One current value per subject, enforced by the unique index (P19).
+- Tools: `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Change and forget need owner approval.
+- Profile block in the per-turn context. `Session.prefs` filled from owner preferences.
+- `/memory` CLI command to list, set, forget and show history.
+
+Step 2 (done):
+- Model roles `default`, `smol` (and `vision`, removed later with photo and video input), set in the `/model` picker (`r` changes the role).
+- One-shot structured model call (`AgentSdkEngine.complete`).
+- Memory writer with the smol model, off by default (`/memory auto on`). Episodes. Suggestions for changed values (`/memory review`, `accept`, `reject`).
+- Read path: profile + targeted facts and episodes by words of the owner message.
+- Views: `/memory export` and `/memory import` for `USER.md` and `MEMORY.md`.
+- Decay of weak inferred facts at CLI start.
+
+Next steps:
+- Deep read tier (needs subagents, 07).
+- Episode merge into monthly summaries (needs a model call).
+- Preference binding in tool defaults (needs tools with preference arguments, from the gateway).
 
 ### 7. Eval harness — `packages/evals` (08) **($)**
 
