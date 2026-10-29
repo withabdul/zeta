@@ -101,7 +101,7 @@ Alibaba Model Studio:
 - The Zeta engine uses Zeta's own tools: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash` (PowerShell on Windows, bash elsewhere, without Zeta's API keys), `WebFetch` and `read_output`. There is no web search yet.
 - Images: only Qwen3.8 Max, Qwen3.8 Flash and Qwen3.7 Plus read them. Other models get a text note.
 - Effort (`/effort`, `/model`): sent as `reasoning_effort`, only with the levels that the model takes: Qwen3.8 Max and Flash `low`, `medium`, `xhigh` (default `xhigh`); DeepSeek V4 Pro and GLM-5.2 `high`, `max`; DeepSeek V4.1 Flash `low`, `high`, `max`; GLM-5.3 `low`, `high`, `max`. Alibaba does not document levels for the other models, so they have none. "default" sends no effort: the model uses its own default.
-- Cost: Token Plan counts a monthly quota, not dollars, so the cost per turn shows $0. The step limit of each mode still applies.
+- Cost: Token Plan counts a monthly quota, not dollars, so the cost per turn shows $0. The step limit still applies (see [Steps per turn](#steps-per-turn)).
 - Output limit: Zeta sends none, so the model's own limit applies. The limit counts the thinking too, and a high effort can think for a long time. If the limit cuts an answer before it starts, the turn ends with an error that says so; use a lower effort.
 - A change of the provider in `/model` starts a new session: the engines keep the history in different forms.
 - History of the Zeta engine is only in memory: after a restart of the daemon, an Alibaba chat starts again. Long-term memory stays.
@@ -223,15 +223,27 @@ The context window of a model comes from [models.dev](https://models.dev) (cache
 
 You can also ask Zeta, for example "compact the history at 50%". `idleHours: 0` turns the idle compaction off. The Agent SDK (Anthropic) keeps and compacts its own history: these settings do not apply to it.
 
+#### Steps per turn
+
+One step is one model call. A turn stops after 100 steps, in all modes and on both engines (Zeta engine and Agent SDK). Set another limit in `~/.zeta/config.json`:
+
+```json
+{
+  "limits": { "maxSteps": 150 }
+}
+```
+
+The value must be a whole number of 1 or more; another value uses 100. The cost limit ($0.50 for chat and assistant, $2 for coding and background) and the time limit (10 minutes, background 60) stay, and they can stop a turn before the step limit.
+
 #### Change settings while the daemon runs
 
 You can tell Zeta in the chat, for example "I am in New York now". Zeta changes the setting with `settings_set`; a change of `~/.zeta/config.json` always needs your approval (Approve button in Telegram, a prompt in the CLI). You can also edit the file yourself.
 
-The CLI also watches the file: `timezone`, `memoryAuto`, `session` and `contextWindows` apply at once, and the CLI shows one line. Models, efforts and steer in the CLI come only from `/model` and `/steer`.
+The CLI also watches the file: `timezone`, `memoryAuto`, `session`, `contextWindows` and `limits` apply at once, and the CLI shows one line. Models, efforts and steer in the CLI come only from `/model` and `/steer`.
 
 The daemon watches the file and sends you a message for each change:
 
-- `timezone`, `scheduler`, `memoryAuto`, `session`, `contextWindows`, models and efforts apply at once. A new time zone also moves the next run of each cron job.
+- `timezone`, `scheduler`, `memoryAuto`, `session`, `contextWindows`, `limits`, models and efforts apply at once. A new time zone also moves the next run of each cron job.
 - `telegram` (owner, allowed senders, groups, work folder) applies only after a restart. The old values stay in use until then.
 - A file with an error (bad JSON, a time zone that is not known) changes nothing. The old settings stay.
 

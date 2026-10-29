@@ -8,16 +8,19 @@ export interface Limits {
 
 const MIN = 60_000;
 
+/** Model calls per turn, the same in all modes. config.json "limits.maxSteps" changes it. */
+export const MAX_STEPS = 100;
+
 /** Starting values from 02. The eval (08) tunes them. */
-export function limitsFor(mode: Mode): Limits {
+export function limitsFor(mode: Mode, maxSteps = MAX_STEPS): Limits {
   switch (mode) {
     case "coding-discovery":
     case "coding-edit":
-      return { maxSteps: 40, maxCostUsd: 2, maxWallMs: 10 * MIN };
+      return { maxSteps, maxCostUsd: 2, maxWallMs: 10 * MIN };
     case "background":
-      return { maxSteps: 40, maxCostUsd: 2, maxWallMs: 60 * MIN };
+      return { maxSteps, maxCostUsd: 2, maxWallMs: 60 * MIN };
     default:
-      return { maxSteps: 12, maxCostUsd: 0.5, maxWallMs: 10 * MIN };
+      return { maxSteps, maxCostUsd: 0.5, maxWallMs: 10 * MIN };
   }
 }
 

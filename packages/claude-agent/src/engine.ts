@@ -52,6 +52,8 @@ export interface AgentSdkEngineOptions {
   systemPrompt?: string;
   builtinTools?: string[];
   limits?: Limits;
+  /** Model calls per turn, read before each turn (the config can change). Undefined = MAX_STEPS. `limits` wins. */
+  maxSteps?: () => number;
   /** Messages the owner sent while the turn runs (steer). Taken after each tool call and given to the model. */
   steer?: () => string[];
   /** Sees every SDK message, for progress output. */
@@ -211,7 +213,7 @@ export class AgentSdkEngine implements Engine, Completer {
 
   async runTurn(s: Session, input: UserInput, signal?: AbortSignal): Promise<TurnResult> {
     const userText = input.text;
-    const limits = this.o.limits ?? limitsFor(s.mode);
+    const limits = this.o.limits ?? limitsFor(s.mode, this.o.maxSteps?.());
     const bridge = policyBridge(this.o, s);
     s.history.push(input.media?.length ? { role: "user", content: userText, media: input.media } : { role: "user", content: userText });
     const stopped = (): TurnResult => ({ status: "stopped", text: "", steps: 0, costUsd: 0, reason: "stopped by the owner" });

@@ -94,7 +94,7 @@ async function runTurn(s: Session, ev: InboundEvent): Promise<TurnResult> {
 
 | Condition | Default | Action |
 | :--- | :--- | :--- |
-| Max steps per turn | assistant 12, coding 40 | Stop, tell the owner what is done and what is not |
+| Max steps per turn | 100 in all modes (config.json `limits.maxSteps`) | Stop, tell the owner what is done and what is not |
 | Max cost per turn | set per mode | Stop and ask to continue |
 | Wall time | 10 min foreground | Move work to a background task (06) |
 | Loop guard | same tool + same args 3 times, or same error 3 times | Stop or inject one short hint |

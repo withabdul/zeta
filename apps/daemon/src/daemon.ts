@@ -13,6 +13,7 @@ import {
   SCHEDULER_PATH,
   savedRole,
   sessionLimits,
+  turnMaxSteps,
   watchConfig,
   type Catalog,
   type CliConfig,
@@ -180,7 +181,9 @@ export class Daemon {
     const guestApprove = (req: ApprovalRequest) => this.approvals.request({ ...req, origin: undefined });
 
     // The saved model goes to the engines of the saved provider only.
-    const sdk = { policy, approve: this.approvals.request, apiKey: o.keys.anthropic, timeZone, ...(provider in DEFAULT_MODELS ? {} : { model, effort }) };
+    // The step limit is read at each turn: a config change applies without a restart.
+    const maxSteps = () => turnMaxSteps(this.config);
+    const sdk = { policy, approve: this.approvals.request, apiKey: o.keys.anthropic, timeZone, maxSteps, ...(provider in DEFAULT_MODELS ? {} : { model, effort }) };
     const anthropic: EnginePair = {
       owner: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), registry: registry(ownerTools()), dynamic }),
       guest: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), approve: guestApprove, registry: new ToolRegistry(), builtinTools: GUEST_TOOLS }),
@@ -207,6 +210,7 @@ export class Daemon {
         ...(withMemory ? { dynamic } : {}),
         contextWindow: (m) => this.window(id, m),
         sessionLimits: () => sessionLimits(this.config),
+        maxSteps,
         compactor: () => this.compactor(),
         onCompact: (s, e) => o.log(`${s.origin ?? s.id} compaction (${e.why}): ${"report" in e ? compactReply(e.report) : `failed: ${e.error}`}`),
       });

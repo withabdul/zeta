@@ -26,6 +26,7 @@ import {
   ownerTimeZone,
   saveConfig,
   sessionLimits,
+  turnMaxSteps,
   watchConfig,
   type Catalog,
   type CliConfig,
@@ -79,8 +80,8 @@ export class App {
   private watcher?: ConfigWatch;
   /** Context windows from models.dev; empty until the load is done. */
   private catalog: Catalog = {};
-  /** The settings of config.json that apply while the CLI runs: compaction limits and window values. */
-  private sessionConfig: Pick<CliConfig, "session" | "contextWindows">;
+  /** The settings of config.json that apply while the CLI runs: compaction limits, window values and the step limit. */
+  private sessionConfig: Pick<CliConfig, "session" | "contextWindows" | "limits">;
   /** The last smol/default pair that got the "smol window is smaller" note. */
   private compactWarned?: string;
 
@@ -88,7 +89,7 @@ export class App {
     const config = loadConfig();
     const keys = loadKeys();
     this.cwd = opts.cwd;
-    this.sessionConfig = { session: config.session, contextWindows: config.contextWindows };
+    this.sessionConfig = { session: config.session, contextWindows: config.contextWindows, limits: config.limits };
     void loadCatalog().then((c) => (this.catalog = c));
     this.memoryAuto = config.memoryAuto ?? false;
     this.memory.decay();
@@ -129,6 +130,7 @@ export class App {
       approve: this.screen.approve,
       model: providerId === "anthropic" ? model : undefined,
       apiKey: keys.anthropic,
+      maxSteps: () => turnMaxSteps(this.sessionConfig),
       steer: this.inbox.takeSteer,
       dynamic,
       onMessage: (msg) => show(this.tools.add(msg)),
@@ -158,6 +160,7 @@ export class App {
         onEvent: (e) => show(this.tools.record(e)),
         contextWindow: (m) => this.window(id, m),
         sessionLimits: () => sessionLimits(this.sessionConfig),
+        maxSteps: () => turnMaxSteps(this.sessionConfig),
         compactor: () => this.compactor(),
         onCompact: (_s, e) => this.screen.show("report" in e ? info("session", `${e.why}: ${compactReply(e.report)}`) : err(`compaction (${e.why}) failed: ${e.error}`)),
       });
@@ -258,8 +261,8 @@ export class App {
   }
 
   /**
-   * The settings the CLI takes from the file: time zone, memory writer, compaction limits and context
-   * windows. Model, effort and steer
+   * The settings the CLI takes from the file: time zone, memory writer, compaction limits, context
+   * windows and the step limit. Model, effort and steer
    * do not come from the file: /model and /steer own them in this CLI, and another CLI must not change them.
    * Returns the lines to show.
    */
@@ -282,11 +285,14 @@ export class App {
       lines.push(info("config", `memory writer ${auto ? "on" : "off"}`));
     }
     const before = sessionLimits(this.sessionConfig);
-    this.sessionConfig = { session: next.session, contextWindows: next.contextWindows };
+    const stepsBefore = turnMaxSteps(this.sessionConfig);
+    this.sessionConfig = { session: next.session, contextWindows: next.contextWindows, limits: next.limits };
     const after = sessionLimits(this.sessionConfig);
     if (before.compactPercent !== after.compactPercent || before.idleHours !== after.idleHours) {
       lines.push(info("config", `compaction at ${after.compactPercent}% of the context window · idle ${after.idleHours ? `${after.idleHours} h` : "off"}`));
     }
+    const steps = turnMaxSteps(this.sessionConfig);
+    if (steps !== stepsBefore) lines.push(info("config", `${steps} steps per turn`));
     return lines;
   }
 
