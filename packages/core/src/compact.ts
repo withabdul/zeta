@@ -49,6 +49,7 @@ export function estimateTokens(messages: Message[]): number {
   for (const m of messages) {
     chars += m.content.length;
     if (m.role === "assistant") chars += (m.reasoning?.length ?? 0) + JSON.stringify(m.toolCalls).length;
+    if (m.role === "assistant" && m.reasoningDetails) chars += JSON.stringify(m.reasoningDetails).length;
   }
   return Math.ceil(chars / 4);
 }
@@ -75,7 +76,7 @@ export function dropOldMedia(history: Message[], keepTurns = KEEP_TURNS): number
 
 /**
  * In the turns before the last keepTurns: a long tool output becomes a stub with a handle for
- * read_output, and the reasoning of the assistant goes. save keeps the full output and returns its
+ * read_output, and the reasoning of the assistant (text and details) goes. save keeps the full output and returns its
  * handle; an output that has a handle already keeps that handle. Returns the number of changed messages.
  */
 export function stubOld(history: Message[], save: (text: string) => string, keepTurns = KEEP_TURNS): number {
@@ -83,8 +84,8 @@ export function stubOld(history: Message[], save: (text: string) => string, keep
   let n = 0;
   for (let i = 0; i < cut; i++) {
     const m = history[i]!;
-    if (m.role === "assistant" && m.reasoning) {
-      const { reasoning: _, ...rest } = m;
+    if (m.role === "assistant" && (m.reasoning || m.reasoningDetails)) {
+      const { reasoning: _, reasoningDetails: __, ...rest } = m;
       history[i] = rest;
       n++;
     } else if (m.role === "tool" && m.content.length >= STUB_MIN_CHARS && !isStub(m.content)) {

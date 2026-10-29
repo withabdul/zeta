@@ -23,7 +23,7 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 | :--- | :--- | :--- |
 | `packages/core` | Antarmuka *engine*, *loop* Zeta dan `ZetaEngine`, antarmuka penyedia model, *system prompt* Zeta, registri *tool*, *policy engine*, pemotongan keluaran, serta *stub* dan *compaction* history lama. Input media: `UserInput` (teks + gambar, video, dan dokumen), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: *loop* Claude Agent SDK dengan kebijakan dan *tool* Zeta | 02 |
-| `packages/openai` | `OpenAiProvider`: penyedia untuk API Chat Completions yang kompatibel dengan OpenAI (*tool call*, gambar, teks *thinking*, JSON untuk *memory writer*). Alibaba Model Studio Token Plan: *endpoint* dan daftar model | 02 |
+| `packages/openai` | `OpenAiProvider`: penyedia untuk API Chat Completions yang kompatibel dengan OpenAI (*tool call*, gambar, teks *thinking*, JSON untuk *memory writer*). Alibaba Model Studio Token Plan: *endpoint* dan daftar model. Netra: *endpoint*, daftar model dari API, harga | 02 |
 | `packages/memory` | Penyimpanan SQLite (`~/.zeta/memory.db`): fakta dengan satu nilai berlaku per subjek, episode dengan FTS5, namespace. Tool `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Blok memori (profil + fakta dan episode terkait) di setiap giliran. Memory writer (model smol, mati secara bawaan), saran, tampilan `USER.md` / `MEMORY.md`, decay | 04 |
 | `packages/config` | Berkas pemilik di `~/.zeta` yang dipakai bersama oleh CLI dan *daemon*: `config.json`, `secrets/keys.json` | — |
 | `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`, `/compact`, *compaction* saat idle), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, pertanyaan ya/tidak ke pengirim, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan, foto, video, dan dokumen) | 05, 06 |
@@ -91,6 +91,7 @@ Menjalankan `zeta` pertama kali tanpa `~/.zeta/config.json` juga menawarkan *set
 | :--- | :--- | :--- | :--- |
 | Anthropic | `AgentSdkEngine` (Claude Agent SDK) | Login Claude Code, `ANTHROPIC_API_KEY`, atau key yang tersimpan | Dari Agent SDK |
 | Alibaba Model Studio | `ZetaEngine` (*loop* Zeta sendiri) | `ALIBABA_API_KEY`, atau key yang tersimpan | Daftar tetap Token Plan: Qwen3.8 Max (default), Qwen3.8 Flash, Qwen3.7, DeepSeek V4, GLM-5, dan lainnya |
+| Netra | `ZetaEngine` (*loop* Zeta sendiri) | `NETRA_API_KEY`, atau key yang tersimpan | Dari API Netra (`/v1/models`). Sekarang: DeepSeek V4.1 Flash (default) |
 
 Alibaba Model Studio:
 
@@ -100,10 +101,19 @@ Alibaba Model Studio:
 - Zeta *engine* memakai *tool* Zeta sendiri: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash` (PowerShell di Windows, bash di sistem lain, tanpa API key Zeta), `WebFetch`, dan `read_output`. Belum ada pencarian web.
 - Gambar: hanya Qwen3.8 Max, Qwen3.8 Flash, dan Qwen3.7 Plus yang bisa membacanya. Model lain mendapat catatan teks.
 - *Effort* (`/effort`, `/model`): dikirim sebagai `reasoning_effort`, hanya dengan level yang diterima model: Qwen3.8 Max dan Flash `low`, `medium`, `xhigh` (default `xhigh`); DeepSeek V4 Pro dan GLM-5.2 `high`, `max`; DeepSeek V4.1 Flash `low`, `high`, `max`; GLM-5.3 `low`, `high`, `max`. Alibaba tidak mendokumentasikan level untuk model lain, jadi model itu tidak punya level. "default" tidak mengirim *effort*: model memakai default-nya sendiri.
-- Biaya: Token Plan menghitung kuota bulanan, bukan dolar, jadi biaya per giliran tampil $0. Batas langkah tiap mode tetap berlaku.
+- Biaya: Token Plan menghitung kuota bulanan, bukan dolar, jadi biaya per giliran tampil $0. Batas *step* tetap berlaku (lihat [Step per giliran](#step-per-giliran)).
 - Batas output: Zeta tidak mengirim batas, jadi model memakai batasnya sendiri. Batas itu juga menghitung *thinking*, dan *effort* tinggi bisa berpikir lama. Kalau batas memotong jawaban sebelum jawaban dimulai, giliran berakhir dengan error yang menjelaskannya; pakai *effort* yang lebih rendah.
 - Mengganti penyedia di `/model` memulai sesi baru, karena tiap *engine* menyimpan riwayat dalam bentuk berbeda.
 - Riwayat Zeta *engine* hanya ada di memori proses: setelah *daemon* restart, chat Alibaba mulai dari awal. Memori jangka panjang tetap ada.
+
+Netra:
+
+- API yang kompatibel dengan OpenAI di `https://api.netra.sh/v1`. Ambil key di app.netra.sh (API Keys). Netra memakai saldo prabayar dalam USD; saldo habis memberi HTTP 402.
+- Daftar model, *context window*, dukungan gambar, dan harga diambil dari `GET /v1/models`, jadi model Netra yang baru langsung muncul di `/model` tanpa update Zeta. Zeta memuat daftar saat start kalau key ada, dan lagi di setiap `/model`.
+- Biaya: Zeta menghitung biaya tiap panggilan dari jumlah token dan harga di daftar (input, input *cached*, output). Kalau daftar gagal dimuat, biaya tampil $0.
+- *Effort* (`/effort`, `/model`): dikirim sebagai `reasoning: { "effort": ... }`. DeepSeek V4.1 Flash menerima `low`, `high`, `max` (`medium` sama dengan `high`). Daftar model tidak memberi level, jadi model baru tidak punya level sampai Zeta menambahkannya. "default" tidak mengirim *effort*.
+- *Thinking*: blok `reasoning_details` dikirim kembali tanpa diubah di request berikutnya, sesuai syarat Netra untuk *tool call*.
+- Batas output, *tool*, dan riwayat: sama seperti Alibaba (di atas).
 
 ### *Daemon* Telegram
 
@@ -211,15 +221,27 @@ Sesi di Zeta *engine* (Alibaba) menyimpan history di memori. Restart *daemon* me
 
 Kamu juga bisa meminta ke Zeta, misalnya "compact history di 50%". `idleHours: 0` mematikan *compaction* saat idle. Agent SDK (Anthropic) menyimpan dan melakukan *compaction* history-nya sendiri, jadi pengaturan ini tidak berlaku untuknya.
 
+#### Step per giliran
+
+Satu *step* adalah satu panggilan model. Giliran berhenti setelah 100 *step*, di semua mode dan di kedua *engine* (Zeta *engine* dan Agent SDK). Kamu bisa mengisi batas lain di `~/.zeta/config.json`:
+
+```json
+{
+  "limits": { "maxSteps": 150 }
+}
+```
+
+Nilainya harus bilangan bulat 1 atau lebih; nilai lain memakai 100. Batas biaya ($0.50 untuk chat dan assistant, $2 untuk coding dan background) dan batas waktu (10 menit, background 60) tetap ada, dan bisa menghentikan giliran sebelum batas *step*.
+
 #### Mengubah pengaturan saat *daemon* berjalan
 
 Kamu bisa bilang ke Zeta di obrolan, misalnya "saya sekarang di New York". Zeta mengubah pengaturannya dengan `settings_set`; setiap perubahan `~/.zeta/config.json` selalu butuh persetujuanmu (tombol Approve di Telegram, pertanyaan di CLI). Kamu juga bisa mengedit berkasnya sendiri.
 
-CLI juga memantau berkas itu: `timezone`, `memoryAuto`, `session`, dan `contextWindows` langsung berlaku, dan CLI menampilkan satu baris info. Model, *effort*, dan *steer* di CLI hanya diatur lewat `/model` dan `/steer`.
+CLI juga memantau berkas itu: `timezone`, `memoryAuto`, `session`, `contextWindows`, dan `limits` langsung berlaku, dan CLI menampilkan satu baris info. Model, *effort*, dan *steer* di CLI hanya diatur lewat `/model` dan `/steer`.
 
 *Daemon* memantau berkas itu dan mengirim pesan untuk setiap perubahan:
 
-- `timezone`, `scheduler`, `memoryAuto`, `session`, `contextWindows`, model, dan *effort* langsung berlaku. Zona waktu baru juga menggeser jadwal berikutnya dari setiap job cron.
+- `timezone`, `scheduler`, `memoryAuto`, `session`, `contextWindows`, `limits`, model, dan *effort* langsung berlaku. Zona waktu baru juga menggeser jadwal berikutnya dari setiap job cron.
 - `telegram` (pemilik, pengirim yang diizinkan, grup, folder kerja) baru berlaku setelah *restart*. Sampai saat itu, nilai lama tetap dipakai.
 - Berkas yang salah (JSON rusak, nama zona waktu tidak dikenal) tidak mengubah apa pun. Pengaturan lama tetap dipakai.
 

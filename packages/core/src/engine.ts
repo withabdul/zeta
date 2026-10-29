@@ -1,3 +1,4 @@
+import { limitsFor } from "./budget";
 import { compactHistory, dropOldMedia, estimateTokens, stubOld, type CompactReport, type Compactor } from "./compact";
 import { runTurn, type LoopDeps, type TurnResult } from "./loop";
 import { contextLines, corePrompt } from "./prompt";
@@ -39,6 +40,8 @@ export interface ZetaEngineOptions extends Omit<LoopDeps, "model" | "effort" | "
   completer?: Completer;
   /** Context window of a model in tokens. Undefined = no compaction at a size limit. */
   contextWindow?: (model: string) => number;
+  /** Model calls per turn, read before each turn (the config can change). Undefined = MAX_STEPS. `limits` wins. */
+  maxSteps?: () => number;
   /** Compaction limits, read before each turn (the config can change). Undefined = 70 percent and 6 hours. */
   sessionLimits?: () => SessionLimits;
   /** The model call that writes a summary. Undefined = the completer with the model of the turns. */
@@ -148,6 +151,7 @@ export class ZetaEngine implements Engine, Completer {
       effort: this.effortFor(this.modelId, this.effort),
       system: this.o.system ?? corePrompt(),
       accepts: this.accepts,
+      limits: this.o.limits ?? limitsFor(s.mode, this.o.maxSteps?.()),
       // The <context> block first, then the other blocks (memory). Only the request gets them.
       dynamic: (session, userText) => [
         { label: "context", text: contextLines(session, new Date(), this.timeZone) },

@@ -183,7 +183,8 @@ export async function runCommand(app: App, cmd: Exclude<Command, { kind: "prompt
         current: { provider: models.provider.id, model: engine.model, effort: models.effort() },
         efforts: models.efforts,
         roles: models.pickerRoles(),
-        catalog: loadCatalog(),
+        // The Netra list loads with the catalog, so the picker has its prices and windows.
+        catalog: Promise.all([loadCatalog(), app.netraModels.load().catch(() => [])]).then(([c]) => app.withNetra(c)),
       });
       if (choice) models.setRole(choice.role, choice.model, choice.provider, choice.effort);
       models.show();

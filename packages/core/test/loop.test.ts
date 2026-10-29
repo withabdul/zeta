@@ -235,6 +235,17 @@ describe("ZetaEngine", () => {
     expect(completer.requests[0]!.model).toBe("base");
   });
 
+  test("the step limit is read at each turn", async () => {
+    // The first turn stops after one model call, so the second turn starts at the second step of the script.
+    const { deps, session } = setup([call("echo", { text: "x" }), call("echo", { text: "y" }), { text: "b" }]);
+    const { model: _m, system: _s, accepts: _a, limits: _l, ...rest } = deps;
+    let steps = 1;
+    const e = new ZetaEngine({ ...rest, defaultModel: "base", maxSteps: () => steps });
+    expect(await e.runTurn(session, { text: "one" })).toMatchObject({ status: "budget", reason: "max_steps" });
+    steps = 2;
+    expect(await e.runTurn(session, { text: "two" })).toMatchObject({ status: "done", steps: 2 });
+  });
+
   test("an effort goes only to a model that has it", async () => {
     const { e, provider, session, completer } = engine([{ text: "a" }, { text: "b" }, { text: "c" }]);
     e.effort = "high";

@@ -1,7 +1,20 @@
 import { AgentSdkEngine } from "@zeta/claude-agent";
-import { compactReply, OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, ZetaEngine, type Compactor, type Mode } from "@zeta/core";
+import { compactReply, OutputStore, PolicyEngine, Session, systemTimeZone, ToolRegistry, ZetaEngine, type Compactor, type Mode, type ZetaEngineOptions } from "@zeta/core";
 import { memoryBlock, MemoryStore, memoryTools, preferenceMap, reportLine, writeMemory } from "@zeta/memory";
-import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
+import {
+  ALIBABA_DEFAULT_MODEL,
+  ALIBABA_ID,
+  alibabaAccepts,
+  alibabaEfforts,
+  alibabaKey,
+  alibabaProvider as alibabaApi,
+  NETRA_DEFAULT_MODEL,
+  NETRA_ID,
+  netraKey,
+  NetraModels,
+  netraProvider as netraApi,
+  type OpenAiProvider,
+} from "@zeta/openai";
 import { engineTools, globTool, settingsTools } from "@zeta/tools";
 import {
   compactRole,
@@ -13,18 +26,22 @@ import {
   ownerTimeZone,
   saveConfig,
   sessionLimits,
+  turnMaxSteps,
   watchConfig,
   type Catalog,
   type CliConfig,
   type ConfigWatch,
 } from "@zeta/config";
 import { suggest } from "../input/complete";
-import { alibabaProvider, anthropicProvider } from "../providers/providers";
+import { alibabaProvider, anthropicProvider, netraProvider } from "../providers/providers";
 import { renderMarkdown } from "../ui/markdown";
 import { callLine, doneLine, ToolLog, type LogEvent } from "../views/tool-log";
 import { Inbox } from "./inbox";
 import { ModelState, type CliEngine } from "./model-state";
 import { err, info, Screen } from "./screen";
+
+/** The default model of a Zeta engine provider, for the context window lookup. */
+const DEFAULT_MODELS: Record<string, string> = { [ALIBABA_ID]: ALIBABA_DEFAULT_MODEL, [NETRA_ID]: NETRA_DEFAULT_MODEL };
 
 export interface AppOptions {
   mode: Mode;
@@ -41,8 +58,10 @@ export class App {
   readonly policy = new PolicyEngine();
   /** Anthropic: the Agent SDK runs Read, Bash and the other built-in tools itself. */
   readonly sdk: AgentSdkEngine;
-  /** Alibaba: the Zeta loop, with Zeta's own file, shell and web tools. */
-  readonly zeta: ZetaEngine;
+  /** Alibaba and Netra, by provider id: the Zeta loop, with Zeta's own file, shell and web tools. */
+  readonly zeta: Record<string, ZetaEngine>;
+  /** The Netra model list: media, effort, prices and context windows. */
+  readonly netraModels: NetraModels;
   readonly inbox: Inbox;
   readonly models: ModelState;
   session: Session;
@@ -61,8 +80,8 @@ export class App {
   private watcher?: ConfigWatch;
   /** Context windows from models.dev; empty until the load is done. */
   private catalog: Catalog = {};
-  /** The settings of config.json that apply while the CLI runs: compaction limits and window values. */
-  private sessionConfig: Pick<CliConfig, "session" | "contextWindows">;
+  /** The settings of config.json that apply while the CLI runs: compaction limits, window values and the step limit. */
+  private sessionConfig: Pick<CliConfig, "session" | "contextWindows" | "limits">;
   /** The last smol/default pair that got the "smol window is smaller" note. */
   private compactWarned?: string;
 
@@ -70,7 +89,7 @@ export class App {
     const config = loadConfig();
     const keys = loadKeys();
     this.cwd = opts.cwd;
-    this.sessionConfig = { session: config.session, contextWindows: config.contextWindows };
+    this.sessionConfig = { session: config.session, contextWindows: config.contextWindows, limits: config.limits };
     void loadCatalog().then((c) => (this.catalog = c));
     this.memoryAuto = config.memoryAuto ?? false;
     this.memory.decay();
@@ -111,38 +130,50 @@ export class App {
       approve: this.screen.approve,
       model: providerId === "anthropic" ? model : undefined,
       apiKey: keys.anthropic,
+      maxSteps: () => turnMaxSteps(this.sessionConfig),
       steer: this.inbox.takeSteer,
       dynamic,
       onMessage: (msg) => show(this.tools.add(msg)),
     });
     const alibabaKeyBox: { value?: string } = { value: keys[ALIBABA_ID] };
     const alibaba = alibabaApi({ apiKey: alibabaKey(() => alibabaKeyBox.value) });
-    const outputs = new OutputStore();
-    this.zeta = new ZetaEngine({
-      provider: alibaba,
-      completer: alibaba,
-      defaultModel: ALIBABA_DEFAULT_MODEL,
-      model: providerId === ALIBABA_ID ? model : undefined,
-      accepts: alibabaAccepts,
-      efforts: alibabaEfforts,
-      timeZone,
-      // Both engines have Glob, memory and settings; the Agent SDK has its own Read, Bash and the others.
-      registry: [globTool, ...memoryTools(this.memory), ...settingsTools(), ...engineTools(outputs)].reduce((r, t) => r.register(t), new ToolRegistry()),
-      policy: this.policy,
-      outputs,
-      approve: this.screen.approve,
-      steer: this.inbox.takeSteer,
-      dynamic,
-      onEvent: (e) => show(this.tools.record(e)),
-      contextWindow: (m) => this.window(ALIBABA_ID, m),
-      sessionLimits: () => sessionLimits(this.sessionConfig),
-      compactor: () => this.compactor(),
-      onCompact: (_s, e) => this.screen.show("report" in e ? info("session", `${e.why}: ${compactReply(e.report)}`) : err(`compaction (${e.why}) failed: ${e.error}`)),
-    });
+    const netraKeyBox: { value?: string } = { value: keys[NETRA_ID] };
+    this.netraModels = new NetraModels({ apiKey: netraKey(() => netraKeyBox.value) });
+    // Effort, media and prices need the list; without a key Netra is not in use.
+    if (netraKey(() => netraKeyBox.value)()) void this.netraModels.load().catch(() => {});
+    const netra = netraApi({ apiKey: netraKey(() => netraKeyBox.value), models: this.netraModels });
+    const zeta = (id: string, api: OpenAiProvider, o: Pick<ZetaEngineOptions, "defaultModel" | "accepts" | "efforts">) => {
+      const outputs = new OutputStore();
+      return new ZetaEngine({
+        ...o,
+        provider: api,
+        completer: api,
+        model: providerId === id ? model : undefined,
+        timeZone,
+        // Both engines have Glob, memory and settings; the Agent SDK has its own Read, Bash and the others.
+        registry: [globTool, ...memoryTools(this.memory), ...settingsTools(), ...engineTools(outputs)].reduce((r, t) => r.register(t), new ToolRegistry()),
+        policy: this.policy,
+        outputs,
+        approve: this.screen.approve,
+        steer: this.inbox.takeSteer,
+        dynamic,
+        onEvent: (e) => show(this.tools.record(e)),
+        contextWindow: (m) => this.window(id, m),
+        sessionLimits: () => sessionLimits(this.sessionConfig),
+        maxSteps: () => turnMaxSteps(this.sessionConfig),
+        compactor: () => this.compactor(),
+        onCompact: (_s, e) => this.screen.show("report" in e ? info("session", `${e.why}: ${compactReply(e.report)}`) : err(`compaction (${e.why}) failed: ${e.error}`)),
+      });
+    };
+    this.zeta = {
+      [ALIBABA_ID]: zeta(ALIBABA_ID, alibaba, { defaultModel: ALIBABA_DEFAULT_MODEL, accepts: alibabaAccepts, efforts: alibabaEfforts }),
+      [NETRA_ID]: zeta(NETRA_ID, netra, { defaultModel: NETRA_DEFAULT_MODEL, accepts: this.netraModels.accepts, efforts: this.netraModels.efforts }),
+    };
     this.session = this.newSession(opts.mode);
     const providers = [
       anthropicProvider(this.sdk, () => this.session.cwd, { key: keys.anthropic }),
       alibabaProvider({ key: alibabaKeyBox, checkKey: (k) => alibaba.checkKey(k) }),
+      netraProvider({ key: netraKeyBox, models: this.netraModels, checkKey: (k) => netra.checkKey(k) }),
     ];
     this.models = new ModelState(this.engineOf, providers, config, () => {
       this.session = this.newSession(this.session.mode);
@@ -150,12 +181,17 @@ export class App {
     });
   }
 
-  engineOf = (providerId: string): CliEngine => (providerId === ALIBABA_ID ? this.zeta : this.sdk);
+  engineOf = (providerId: string): CliEngine => this.zeta[providerId] ?? this.sdk;
+
+  /** The models.dev catalog with the Netra list in it (models.dev does not have Netra). */
+  withNetra(catalog: Catalog): Catalog {
+    return { ...catalog, [NETRA_ID]: this.netraModels.catalog() };
+  }
 
   /** The context window of a model; undefined model = the provider default. */
   window(provider: string, model: string | undefined): number {
-    const id = model ?? (provider === ALIBABA_ID ? ALIBABA_DEFAULT_MODEL : "default");
-    return contextWindow({ overrides: this.sessionConfig.contextWindows, catalog: this.catalog, provider, model: id });
+    const id = model ?? DEFAULT_MODELS[provider] ?? "default";
+    return contextWindow({ overrides: this.sessionConfig.contextWindows, catalog: this.withNetra(this.catalog), provider, model: id });
   }
 
   /** The smol model, or the default model when the smol model's window is smaller (one note per pair). */
@@ -225,8 +261,8 @@ export class App {
   }
 
   /**
-   * The settings the CLI takes from the file: time zone, memory writer, compaction limits and context
-   * windows. Model, effort and steer
+   * The settings the CLI takes from the file: time zone, memory writer, compaction limits, context
+   * windows and the step limit. Model, effort and steer
    * do not come from the file: /model and /steer own them in this CLI, and another CLI must not change them.
    * Returns the lines to show.
    */
@@ -240,7 +276,7 @@ export class App {
     const lines: string[] = [];
     if (timeZone !== this.sdk.timeZone) {
       this.sdk.timeZone = timeZone;
-      this.zeta.timeZone = timeZone;
+      for (const e of Object.values(this.zeta)) e.timeZone = timeZone;
       lines.push(info("config", `time zone ${timeZone ?? `${systemTimeZone()} (system)`}`));
     }
     const auto = next.memoryAuto ?? false;
@@ -249,11 +285,14 @@ export class App {
       lines.push(info("config", `memory writer ${auto ? "on" : "off"}`));
     }
     const before = sessionLimits(this.sessionConfig);
-    this.sessionConfig = { session: next.session, contextWindows: next.contextWindows };
+    const stepsBefore = turnMaxSteps(this.sessionConfig);
+    this.sessionConfig = { session: next.session, contextWindows: next.contextWindows, limits: next.limits };
     const after = sessionLimits(this.sessionConfig);
     if (before.compactPercent !== after.compactPercent || before.idleHours !== after.idleHours) {
       lines.push(info("config", `compaction at ${after.compactPercent}% of the context window · idle ${after.idleHours ? `${after.idleHours} h` : "off"}`));
     }
+    const steps = turnMaxSteps(this.sessionConfig);
+    if (steps !== stepsBefore) lines.push(info("config", `${steps} steps per turn`));
     return lines;
   }
 

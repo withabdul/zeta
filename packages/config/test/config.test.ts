@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanMedia, CONFIG_DEBOUNCE_MS, loadConfig, mediaDayDir, ownerTimeZone, readConfig, savedRole, watchConfig } from "../src";
+import { cleanMedia, CONFIG_DEBOUNCE_MS, loadConfig, mediaDayDir, ownerTimeZone, readConfig, savedRole, turnMaxSteps, watchConfig } from "../src";
 
 const dir = mkdtempSync(join(tmpdir(), "zeta-config-"));
 const file = (name: string, text: string) => {
@@ -33,6 +33,15 @@ describe("savedRole", () => {
     const config = { provider: "anthropic", model: "opus", roles: { smol: { provider: "anthropic", model: "haiku" }, vision: { provider: "x", model: "y" } } } as never;
     expect(savedRole(config, "default").model).toBe("opus");
     expect(savedRole(config, "smol").model).toBe("haiku");
+  });
+});
+
+describe("turnMaxSteps", () => {
+  test("100 by default; a whole number of 1 or more from limits.maxSteps; other values use the default", () => {
+    expect(turnMaxSteps({})).toBe(100);
+    expect(turnMaxSteps({ limits: { maxSteps: 250 } })).toBe(250);
+    expect(turnMaxSteps({ limits: { maxSteps: 1 } })).toBe(1);
+    for (const bad of [0, -5, 2.5, "50" as unknown as number]) expect(turnMaxSteps({ limits: { maxSteps: bad } })).toBe(100);
   });
 });
 

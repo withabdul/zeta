@@ -60,6 +60,7 @@ export class FakeProvider implements Provider {
       text: r.text ?? "",
       toolCalls: r.toolCalls ?? [],
       ...(r.reasoning ? { reasoning: r.reasoning } : {}),
+      ...(r.reasoningDetails ? { reasoningDetails: r.reasoningDetails } : {}),
       usage: r.usage ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
       costUsd: r.costUsd ?? 0,
     };

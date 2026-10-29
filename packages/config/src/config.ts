@@ -1,4 +1,4 @@
-import { checkTimeZone } from "@zeta/core";
+import { checkTimeZone, MAX_STEPS } from "@zeta/core";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -34,6 +34,19 @@ export interface CliConfig {
   session?: SessionConfig;
   /** Context window in tokens per "provider/model". Replaces the models.dev value. */
   contextWindows?: Record<string, number>;
+  /** Limits of one turn, for both engines. */
+  limits?: TurnLimitsConfig;
+}
+
+export interface TurnLimitsConfig {
+  /** Model calls per turn, in all modes. Undefined = 100. */
+  maxSteps?: number;
+}
+
+/** The step limit of a turn. A value that is not a whole number of 1 or more uses the default. */
+export function turnMaxSteps(config: CliConfig): number {
+  const n = config.limits?.maxSteps;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 ? n : MAX_STEPS;
 }
 
 export interface SessionConfig {
