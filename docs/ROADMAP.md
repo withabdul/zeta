@@ -32,6 +32,10 @@ Status date: 2026-10-30. Design: [architectures/](architectures/README.md).
   - Cost per call from the list prices. Effort as `reasoning: { effort }`. `reasoning_details` kept in history (`Message.reasoningDetails`) and sent back unchanged.
   - CLI and daemon: one Zeta engine (daemon: one owner/guest pair) per OpenAI-compatible provider.
   - Manual test 2026-10-30: key check, model list, one chat call with effort `low` (reasoning details back, cost $0.0001875).
+- Step limit per turn (owner decision 2026-10-30; README "Steps per turn"):
+  - 100 steps in all modes (was 12 for chat and assistant, 40 for coding and background), for the Zeta engine and the Agent SDK (`maxTurns`).
+  - One global value: config.json `"limits": { "maxSteps": n }`, read at each turn. A value that is not a whole number of 1 or more uses 100.
+  - The cost and time limits stay as they were (owner decision). `settings_set` cannot change the step limit: only the file can.
 - Session history of the Zeta engine (owner decision 2026-10-28; README "Session history", 03 "Implementation status"):
   - History stays in memory only: no resume after a daemon restart (owner decision).
   - Token use of the last request (input and cached) in `Session.context`; `/status` and the CLI turn line show it. Implicit cache only: no `cache_control` markers.
