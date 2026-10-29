@@ -45,6 +45,8 @@ export type Message =
       toolCalls: ToolCall[];
       /** Thinking text of the model. Some providers need it back in the next requests. */
       reasoning?: string;
+      /** Thinking blocks in the provider's own form (signatures, encrypted parts). They go back unchanged. */
+      reasoningDetails?: unknown[];
     }
   | { role: "tool"; toolCallId: string; name: string; content: string; isError: boolean };
 
@@ -81,6 +83,7 @@ export interface ModelResponse {
   text: string;
   toolCalls: ToolCall[];
   reasoning?: string;
+  reasoningDetails?: unknown[];
   usage: Usage;
   costUsd: number;
 }

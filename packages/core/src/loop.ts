@@ -95,7 +95,13 @@ export async function runTurn(deps: LoopDeps, s: Session, input: UserInput, sign
     }
     budget.charge(res);
     s.context = { inputTokens: res.usage.inputTokens, cachedTokens: res.usage.cachedInputTokens };
-    s.history.push({ role: "assistant", content: res.text, toolCalls: res.toolCalls, ...(res.reasoning ? { reasoning: res.reasoning } : {}) });
+    s.history.push({
+      role: "assistant",
+      content: res.text,
+      toolCalls: res.toolCalls,
+      ...(res.reasoning ? { reasoning: res.reasoning } : {}),
+      ...(res.reasoningDetails?.length ? { reasoningDetails: res.reasoningDetails } : {}),
+    });
     if (res.text.trim()) deps.onEvent?.({ kind: "text", text: res.text });
 
     if (res.toolCalls.length === 0) return result("done", res.text);

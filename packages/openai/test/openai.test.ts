@@ -3,7 +3,23 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message, ModelRequest } from "@zeta/core";
-import { ALIBABA_BASE_URL, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider, OpenAiProvider, parseJsonAnswer, parseToolCalls, toMessages, toolDefs } from "../src";
+import {
+  ALIBABA_BASE_URL,
+  alibabaAccepts,
+  alibabaEfforts,
+  alibabaKey,
+  alibabaProvider,
+  callCost,
+  NETRA_BASE_URL,
+  NetraModels,
+  netraProvider,
+  OpenAiProvider,
+  parseJsonAnswer,
+  parseNetraModels,
+  parseToolCalls,
+  toMessages,
+  toolDefs,
+} from "../src";
 
 type Call = { url: string; init: RequestInit; body: any };
 
@@ -57,6 +73,15 @@ describe("toMessages", () => {
       reasoning_content: "I must read a.ts",
     });
     expect(out[3]).toEqual({ role: "tool", tool_call_id: "c1", content: "1\tx" });
+  });
+
+  test("reasoning details go back unchanged, in place of reasoning_content", async () => {
+    const details = [{ type: "reasoning.text", text: "think", signature: "sig" }];
+    const out = await toMessages("sys", [], [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "ok", toolCalls: [], reasoning: "think", reasoningDetails: details },
+    ]);
+    expect(out[2]).toEqual({ role: "assistant", content: "ok", reasoning_details: details });
   });
 
   test("images go as data URLs", async () => {
@@ -225,5 +250,96 @@ describe("Alibaba", () => {
       if (before === undefined) delete process.env.ALIBABA_API_KEY;
       else process.env.ALIBABA_API_KEY = before;
     }
+  });
+});
+
+const NETRA_LIST = {
+  data: [
+    {
+      id: "deepseek/deepseek-v4.1-flash",
+      name: "DeepSeek V4.1 Flash",
+      description: "Text and images.",
+      context_length: 1048576,
+      architecture: { input_modalities: ["text", "image"] },
+      pricing: { prompt: "0.000000300", completion: "0.000001200", input_cache_read: "0.000000050" },
+      supported_parameters: ["max_tokens", "reasoning", "tools"],
+      top_provider: { max_completion_tokens: 131072 },
+    },
+    { id: "acme/text-1", name: "", architecture: { input_modalities: ["text"] }, supported_parameters: ["tools"] },
+    { name: "no id" },
+  ],
+};
+
+describe("callCost", () => {
+  test("cached tokens at the cache price; no price = 0", () => {
+    const price = { input: 0.3e-6, cachedInput: 0.05e-6, output: 1.2e-6 };
+    const usage = { prompt_tokens: 1_000_000, completion_tokens: 1_000_000, prompt_tokens_details: { cached_tokens: 400_000 } };
+    expect(callCost(usage, price)).toBeCloseTo(0.6 * 0.3 + 0.4 * 0.05 + 1.2, 9);
+    expect(callCost(usage, undefined)).toBe(0);
+    expect(callCost(undefined, price)).toBe(0);
+  });
+});
+
+describe("Netra", () => {
+  test("model list: name, window, images, effort, price per token", () => {
+    const [flash, text, ...rest] = parseNetraModels(NETRA_LIST);
+    expect(rest).toEqual([]);
+    expect(flash).toEqual({
+      id: "deepseek/deepseek-v4.1-flash",
+      name: "DeepSeek V4.1 Flash",
+      description: "Text and images.",
+      context: 1048576,
+      output: 131072,
+      vision: true,
+      effort: ["low", "high", "max"],
+      price: { input: 0.0000003, output: 0.0000012, cachedInput: 0.00000005 },
+    });
+    expect(text).toEqual({ id: "acme/text-1", name: "acme/text-1", vision: false });
+    expect(() => parseNetraModels({ error: "x" })).toThrow("no data");
+  });
+
+  test("NetraModels: loads with the key, answers from the last list, keeps it after a failed load", async () => {
+    const { fn, calls } = fakeFetch([json(NETRA_LIST), json({ error: { message: "down" } }, 503)]);
+    const models = new NetraModels({ apiKey: () => "nk", fetchFn: fn });
+    expect(models.efforts("deepseek/deepseek-v4.1-flash")).toEqual([]);
+    await models.load();
+    expect(calls[0]!.url).toBe(`${NETRA_BASE_URL}/models`);
+    expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe("Bearer nk");
+    expect(models.efforts("deepseek/deepseek-v4.1-flash")).toEqual(["low", "high", "max"]);
+    expect(models.accepts("deepseek/deepseek-v4.1-flash")).toEqual({ image: true, video: false });
+    expect(models.accepts("acme/text-1")).toEqual({ image: false, video: false });
+    expect(models.catalog().models["deepseek/deepseek-v4.1-flash"]).toEqual({
+      name: "DeepSeek V4.1 Flash",
+      context: 1048576,
+      output: 131072,
+      cost: { input: 0.3, output: 1.2, cacheRead: 0.05 },
+    });
+    await expect(models.load()).rejects.toThrow("HTTP 503");
+    expect(models.models).toHaveLength(2);
+  });
+
+  test("effort as reasoning.effort, no output limit, reasoning details and cost from the list", async () => {
+    const details = [{ type: "reasoning.text", text: "hm" }];
+    const { fn, calls } = fakeFetch([
+      json(NETRA_LIST),
+      json({
+        choices: [{ message: { content: "hi", reasoning: "hm", reasoning_details: details } }],
+        usage: { prompt_tokens: 1000, completion_tokens: 100 },
+      }),
+    ]);
+    const models = new NetraModels({ apiKey: () => "nk", fetchFn: fn });
+    await models.load();
+    const res = await netraProvider({ apiKey: () => "nk", fetchFn: fn, models }).generate({
+      ...request([{ role: "user", content: "hi" }]),
+      model: "deepseek/deepseek-v4.1-flash",
+      effort: "high",
+    });
+    expect(calls[1]!.url).toBe(`${NETRA_BASE_URL}/chat/completions`);
+    expect(calls[1]!.body.reasoning).toEqual({ effort: "high" });
+    expect(calls[1]!.body.reasoning_effort).toBeUndefined();
+    expect(calls[1]!.body.max_completion_tokens).toBeUndefined();
+    expect(res.reasoning).toBe("hm");
+    expect(res.reasoningDetails).toEqual(details);
+    expect(res.costUsd).toBeCloseTo(1000 * 0.3e-6 + 100 * 1.2e-6, 12);
   });
 });

@@ -79,6 +79,14 @@ describe("stubs and media", () => {
     expect(stubOld(h, (t) => store.save(t), 3)).toBe(0);
   });
 
+  test("old reasoning details go with the reasoning", () => {
+    const h = turns(2);
+    h[1] = { ...(h[1] as Extract<Message, { role: "assistant" }>), reasoning: undefined, reasoningDetails: [{ type: "reasoning.text", text: "x" }] };
+    stubOld(h, (t) => t, 1);
+    expect(h[1]).not.toHaveProperty("reasoningDetails");
+    expect(h[1]).not.toHaveProperty("reasoning");
+  });
+
   test("an output with a handle keeps it; a short output stays", () => {
     const h = [user("q1"), callMsg("a"), tool("a", `(80 lines, full output: out_9)\n${long()}`), callMsg("b"), tool("b", "short"), reply("r"), ...turns(1)];
     stubOld(h, () => "out_new", 1);

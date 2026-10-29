@@ -27,11 +27,11 @@ Rules for `ZetaEngine`:
 - Tools: the Agent SDK has its own built-in tools; the Zeta engine gets Zeta's: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` (`engineTools()` in `@zeta/tools`), plus Glob, memory, scheduler and settings tools. Same names, so the prompt and the policy rules are the same. `Grep` skips secret files in a folder search. `Bash` runs in the platform shell (PowerShell on Windows) with a clean environment: no API keys. Allowed senders get `WebFetch` only.
 - Steer: messages typed while the turn runs go in as one user message after the tool results of the round (`STEER_NOTE` in front).
 - Progress: `onEvent` gets the text, each tool call and each result. The CLI shows them as with the Agent SDK.
-- Thinking text (`reasoning_content`) stays in the assistant message of history and goes back in the next requests: Qwen 3.8, DeepSeek, GLM and Kimi need it.
+- Thinking text (`reasoning_content`) stays in the assistant message of history and goes back in the next requests: Qwen 3.8, DeepSeek, GLM and Kimi need it. Netra gives `reasoning` and `reasoning_details`: the details (`Message.reasoningDetails`) go back unchanged, in place of `reasoning_content`. Compaction removes old reasoning and details together.
 - `/stop`: the signal goes into the HTTP request. A tool call that has not started gets a "skipped" result, so the history stays valid.
-- Effort: `ModelRequest.effort`, sent as `reasoning_effort`. `ZetaEngineOptions.efforts(model)` lists the levels of a model; the engine sends no other level, because the API rejects it. The default sends nothing.
-- Cost: Token Plan counts a monthly quota, so `costUsd` is 0. The step and time limits of the mode stay.
-- Output limit: Alibaba gets no `max_completion_tokens` (`sendMaxTokens: false`): the limit counts the thinking, and the loop's 4096 would cut the answer. `finish_reason: "length"` with no text and no tool calls is an error, not an empty answer.
+- Effort: `ModelRequest.effort`, sent as `reasoning_effort` (Netra: `reasoning: { effort }`, option `effortField`). `ZetaEngineOptions.efforts(model)` lists the levels of a model; the engine sends no other level, because the API rejects it. The default sends nothing.
+- Cost: Token Plan counts a monthly quota, so `costUsd` is 0. Netra is paid per token: `OpenAiOptions.price(model)` gives the list price, and `callCost` counts input, cached input and output. The step and time limits of the mode stay.
+- Output limit: Alibaba and Netra get no `max_completion_tokens` (`sendMaxTokens: false`): the limit counts the thinking, and the loop's 4096 would cut the answer. `finish_reason: "length"` with no text and no tool calls is an error, not an empty answer.
 - History is in memory only. A daemon restart loses it (ROADMAP item 1).
 
 ## Model roles (D9)

@@ -2,7 +2,7 @@ import type { CompleteRequest, CompleteResult, Completer, ContextBlock, Message,
 import { dynamicBlocks } from "@zeta/core";
 import { readFile } from "node:fs/promises";
 
-// Provider for OpenAI-compatible Chat Completions APIs (Alibaba Model Studio and others). No streaming:
+// Provider for OpenAI-compatible Chat Completions APIs (Alibaba Model Studio, Netra and others). No streaming:
 // the endpoints of Alibaba do not allow tools together with stream.
 
 export interface OpenAiOptions {
@@ -17,6 +17,13 @@ export interface OpenAiOptions {
    * for thinking models the limit counts the thinking too, and a small limit leaves no room for the answer.
    */
   sendMaxTokens?: boolean;
+  /**
+   * How the effort goes to the API. "reasoning_effort" (default): a top-level field.
+   * "reasoning": the OpenRouter form, `reasoning: { effort }`.
+   */
+  effortField?: "reasoning_effort" | "reasoning";
+  /** The price of a model. Undefined, or no price for the model = cost 0 (plans with a quota). */
+  price?: (model: string) => TokenPrice | undefined;
   /** Time limit of one request. Undefined = 10 minutes. */
   timeoutMs?: number;
   /** Test seam. */
@@ -24,6 +31,21 @@ export interface OpenAiOptions {
 }
 
 type Json = Record<string, any>;
+
+/** USD per token. */
+export interface TokenPrice {
+  input: number;
+  cachedInput: number;
+  output: number;
+}
+
+/** The cost of one call. Cached input tokens are part of prompt_tokens. */
+export function callCost(usage: Json | undefined, price: TokenPrice | undefined): number {
+  if (!price || !usage) return 0;
+  const input = usage.prompt_tokens ?? 0;
+  const cached = Math.min(usage.prompt_tokens_details?.cached_tokens ?? 0, input);
+  return (input - cached) * price.input + cached * price.cachedInput + (usage.completion_tokens ?? 0) * price.output;
+}
 
 const TIMEOUT_MS = 10 * 60_000;
 
@@ -72,8 +94,9 @@ export async function toMessages(system: string, dynamic: ContextBlock[], histor
               })),
             }
           : {}),
-        // Thinking models (Qwen 3.8, DeepSeek, GLM, Kimi) need their thinking back, in its own field.
-        ...(m.reasoning ? { reasoning_content: m.reasoning } : {}),
+        // Thinking models (Qwen 3.8, DeepSeek, GLM, Kimi) need their thinking back, in its own field. Details
+        // (Netra, OpenRouter) go back as the provider gave them; they have the text already.
+        ...(m.reasoningDetails?.length ? { reasoning_details: m.reasoningDetails } : m.reasoning ? { reasoning_content: m.reasoning } : {}),
       });
   }
   return out;
@@ -113,6 +136,11 @@ export function parseJsonAnswer(text: string): unknown {
 export class OpenAiProvider implements Provider, Completer {
   constructor(private readonly o: OpenAiOptions) {}
 
+  private effort(effort: string | undefined): Json {
+    if (!effort) return {};
+    return this.o.effortField === "reasoning" ? { reasoning: { effort } } : { reasoning_effort: effort };
+  }
+
   private async post(body: Json, signal?: AbortSignal): Promise<Json> {
     const key = this.o.apiKey();
     if (!key) throw new Error(`${this.o.name}: no API key`);
@@ -146,7 +174,7 @@ export class OpenAiProvider implements Provider, Completer {
         messages: await toMessages(req.prefix.system, req.dynamic, req.history),
         ...(tools.length ? { tools } : {}),
         ...(this.o.sendMaxTokens === false ? {} : { max_completion_tokens: req.maxOutputTokens }),
-        ...(req.effort ? { reasoning_effort: req.effort } : {}),
+        ...this.effort(req.effort),
       },
       signal,
     );
@@ -157,17 +185,19 @@ export class OpenAiProvider implements Provider, Completer {
     // A cut answer without text or calls would end the turn as an empty answer: make it an error that says why.
     if (data.choices[0].finish_reason === "length" && !text.trim() && !toolCalls.length) throw new Error(cutError(this.o.name));
     const usage = data.usage ?? {};
+    // Alibaba gives reasoning_content; Netra and OpenRouter give reasoning and reasoning_details.
+    const reasoning = [msg.reasoning_content, msg.reasoning].find((r) => typeof r === "string" && r);
     return {
       text,
       toolCalls,
-      ...(typeof msg.reasoning_content === "string" && msg.reasoning_content ? { reasoning: msg.reasoning_content } : {}),
+      ...(reasoning ? { reasoning } : {}),
+      ...(Array.isArray(msg.reasoning_details) && msg.reasoning_details.length ? { reasoningDetails: msg.reasoning_details } : {}),
       usage: {
         inputTokens: usage.prompt_tokens ?? 0,
         cachedInputTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
         outputTokens: usage.completion_tokens ?? 0,
       },
-      // The plans of these providers count a monthly quota, not dollars.
-      costUsd: 0,
+      costUsd: callCost(usage, this.o.price?.(req.model)),
     };
   }
 
@@ -185,12 +215,12 @@ export class OpenAiProvider implements Provider, Completer {
         { role: "system", content: system },
         { role: "user", content: req.prompt },
       ],
-      ...(req.effort ? { reasoning_effort: req.effort } : {}),
+      ...this.effort(req.effort),
     });
     const text = data.choices?.[0]?.message?.content;
     if (data.choices?.[0]?.finish_reason === "length") throw new Error(`complete: ${cutError(this.o.name)}`);
     if (typeof text !== "string" || !text.trim()) throw new Error("complete: empty answer");
-    return { data: parseJsonAnswer(text), costUsd: 0 };
+    return { data: parseJsonAnswer(text), costUsd: callCost(data.usage, this.o.price?.(req.model)) };
   }
 
   /** Error text, or undefined when the key works. A provider without a model list cannot check, so the key is kept. */

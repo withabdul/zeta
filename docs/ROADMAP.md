@@ -26,6 +26,12 @@ Status date: 2026-10-28. Design: [architectures/](architectures/README.md).
   - CLI: provider choice in `zeta setup provider` and `/model`; a provider change starts a new session. Daemon: owner, guest, scheduled turns, memory writer and heartbeat router use the engine of the saved provider.
   - Owner decision: Alibaba is used for all work, also scheduled and background calls, although Token Plan allows only interactive use.
   - Effort levels (2026-10-28): `reasoning_effort` per model, only the documented levels (Qwen3.8, DeepSeek V4, GLM-5). `ZetaEngine` sends no level that the model does not take.
+- Netra provider (owner decision 2026-10-30; README "Providers"):
+  - OpenAI-compatible API at `https://api.netra.sh/v1`, key `NETRA_API_KEY` or `keys.json` "netra". Default `deepseek/deepseek-v4.1-flash`.
+  - Model list, context windows, image support and prices from `GET /v1/models` (`NetraModels` in `packages/openai`). Effort levels per model in code (the list does not give them).
+  - Cost per call from the list prices. Effort as `reasoning: { effort }`. `reasoning_details` kept in history (`Message.reasoningDetails`) and sent back unchanged.
+  - CLI and daemon: one Zeta engine (daemon: one owner/guest pair) per OpenAI-compatible provider.
+  - Manual test 2026-10-30: key check, model list, one chat call with effort `low` (reasoning details back, cost $0.0001875).
 - Session history of the Zeta engine (owner decision 2026-10-28; README "Session history", 03 "Implementation status"):
   - History stays in memory only: no resume after a daemon restart (owner decision).
   - Token use of the last request (input and cached) in `Session.context`; `/status` and the CLI turn line show it. Implicit cache only: no `cache_control` markers.
@@ -206,3 +212,22 @@ Last item. Reason: no funding yet for eval runs. One experiment can need 180 run
 - Minimal first version: `coding-small` with about 10 tasks, one experiment (windowing head vs head + tail).
 - Then: other suites, baseline for OpenClaw and Hermes, model per role (D9).
 - Check the 4 papers from S2 that are not checked yet.
+
+### 8. MCP client — `packages/mcp` (02, 05)
+
+*Written by Zeta, 2026-10-30. This is a proposal. It is not an owner decision. The owner asked to record it and did not choose it yet.*
+
+Position: after the eval harness (item 7). Reason: an MCP server changes the tool list, and eval item 08-2 (stable tool list with masking vs dynamic tool list) must give the data first.
+
+Constraints from 02 and 05:
+
+- Discovery once, at the start of a session. Then the registry is frozen. No tool appears in the middle of a session.
+- Each MCP tool becomes a `ToolSpec` with conservative values: `risk: external`, `untrustedOutput: true`, owner sessions only.
+- Opt-in for each server in `~/.zeta/config.json`, with a list of allowed tool names. Never all tools of a server.
+- Prefix budget: if the tool definitions go above the limit, the server is not loaded, and the owner gets a note. No silent cut.
+- One generic tool `mcp_call(server, tool, args)` is the low-token option for a large server. Trade-off: no schema-driven argument parse, so the policy check is weaker.
+
+Open questions:
+
+- Measure the token cost of the current tool definitions first, as the baseline (CLI: 14 tools).
+- Check if MCP (calendar, email) gives more value than one native tool for each integration. Item 1 needs these as heartbeat sources.

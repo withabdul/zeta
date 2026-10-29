@@ -23,7 +23,7 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 | :--- | :--- | :--- |
 | `packages/core` | Engine interface, Zeta loop and `ZetaEngine`, provider interface, Zeta system prompt, tool registry, policy engine, output windowing, stubs and compaction of old history. Media input: `UserInput` (text + images, videos and documents), `Engine.accepts`, `prepareInput` | 02, 03, 05, 06 |
 | `packages/claude-agent` | `AgentSdkEngine`: Claude Agent SDK loop with Zeta policy and tools | 02 |
-| `packages/openai` | `OpenAiProvider`: provider for OpenAI-compatible Chat Completions APIs (tool calls, images, thinking text, JSON for the memory writer). Alibaba Model Studio Token Plan: endpoint, models | 02 |
+| `packages/openai` | `OpenAiProvider`: provider for OpenAI-compatible Chat Completions APIs (tool calls, images, thinking text, JSON for the memory writer). Alibaba Model Studio Token Plan: endpoint, models. Netra: endpoint, model list from the API, prices | 02 |
 | `packages/memory` | SQLite store (`~/.zeta/memory.db`): facts with one current value per subject, episodes with FTS5, namespaces. Tools `memory_search`, `memory_write`, `memory_replace`, `memory_invalidate`. Memory block (profile + related facts and episodes) per turn. Memory writer (smol model, off by default), suggestions, `USER.md` / `MEMORY.md` views, decay | 04 |
 | `packages/config` | Owner files in `~/.zeta` that the CLI and the daemon share: `config.json`, `secrets/keys.json` | — |
 | `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`, `/compact`, idle compaction), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, yes/no questions to the sender, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist, photos, videos and documents) | 05, 06 |
@@ -91,6 +91,7 @@ The first `zeta` run without `~/.zeta/config.json` offers the same setup (you ca
 | :--- | :--- | :--- | :--- |
 | Anthropic | `AgentSdkEngine` (Claude Agent SDK) | Claude Code login, `ANTHROPIC_API_KEY`, or a stored key | From the Agent SDK |
 | Alibaba Model Studio | `ZetaEngine` (Zeta's own loop) | `ALIBABA_API_KEY`, or a stored key | Fixed Token Plan list: Qwen3.8 Max (default), Qwen3.8 Flash, Qwen3.7, DeepSeek V4, GLM-5, and others |
+| Netra | `ZetaEngine` (Zeta's own loop) | `NETRA_API_KEY`, or a stored key | From the Netra API (`/v1/models`). Now: DeepSeek V4.1 Flash (default) |
 
 Alibaba Model Studio:
 
@@ -104,6 +105,15 @@ Alibaba Model Studio:
 - Output limit: Zeta sends none, so the model's own limit applies. The limit counts the thinking too, and a high effort can think for a long time. If the limit cuts an answer before it starts, the turn ends with an error that says so; use a lower effort.
 - A change of the provider in `/model` starts a new session: the engines keep the history in different forms.
 - History of the Zeta engine is only in memory: after a restart of the daemon, an Alibaba chat starts again. Long-term memory stays.
+
+Netra:
+
+- OpenAI-compatible API at `https://api.netra.sh/v1`. Get the key at app.netra.sh (API Keys). Netra uses a prepaid balance in USD; an empty balance gives HTTP 402.
+- The model list, the context windows, the image support and the prices come from `GET /v1/models`, so a new Netra model shows in `/model` without a Zeta update. Zeta loads the list at start when a key is set, and again at each `/model`.
+- Cost: Zeta counts the cost of each call from the token counts and the list prices (input, cached input, output). If the list did not load, the cost shows $0.
+- Effort (`/effort`, `/model`): sent as `reasoning: { "effort": ... }`. DeepSeek V4.1 Flash takes `low`, `high`, `max` (`medium` is the same as `high`). The list does not give the levels, so a new model has no levels until Zeta adds them. "default" sends no effort.
+- Thinking: the `reasoning_details` blocks go back unchanged in the next requests, as Netra requires for tool calls.
+- Output limit, tools and history: as for Alibaba (above).
 
 ### Telegram daemon
 

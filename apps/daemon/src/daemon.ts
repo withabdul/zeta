@@ -57,7 +57,20 @@ import {
   type ScheduledRun,
 } from "@zeta/scheduler";
 import { extractFrames, pdfText } from "@zeta/runner";
-import { ALIBABA_DEFAULT_MODEL, ALIBABA_ID, alibabaAccepts, alibabaEfforts, alibabaKey, alibabaProvider as alibabaApi } from "@zeta/openai";
+import {
+  ALIBABA_DEFAULT_MODEL,
+  ALIBABA_ID,
+  alibabaAccepts,
+  alibabaEfforts,
+  alibabaKey,
+  alibabaProvider as alibabaApi,
+  NETRA_DEFAULT_MODEL,
+  NETRA_ID,
+  netraKey,
+  NetraModels,
+  netraProvider as netraApi,
+  type OpenAiProvider,
+} from "@zeta/openai";
 import { engineTools, globTool, guestTools, settingsTools } from "@zeta/tools";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -68,7 +81,7 @@ import { join } from "node:path";
 /** Built-in tools for allowed senders: no file or shell tools. */
 const GUEST_TOOLS = ["WebSearch", "WebFetch"];
 
-/** An engine of the daemon: AgentSdkEngine (Anthropic) or ZetaEngine (Alibaba). */
+/** An engine of the daemon: AgentSdkEngine (Anthropic) or ZetaEngine (Alibaba, Netra). */
 type DaemonEngine = Engine &
   Completer & {
     model: string | undefined;
@@ -107,7 +120,7 @@ export interface DaemonOptions {
 }
 
 /** The provider default model, for the context window lookup. Undefined = not known: the lookup uses its default. */
-const DEFAULT_MODELS: Record<string, string> = { [ALIBABA_ID]: ALIBABA_DEFAULT_MODEL };
+const DEFAULT_MODELS: Record<string, string> = { [ALIBABA_ID]: ALIBABA_DEFAULT_MODEL, [NETRA_ID]: NETRA_DEFAULT_MODEL };
 
 /** A "back" message goes only for a recent /restart, not for an old note. */
 const RESTART_NOTE_MAX_MS = 10 * 60_000;
@@ -129,6 +142,8 @@ export class Daemon {
   private config: CliConfig;
   private watcher?: ConfigWatch;
   private catalog: Catalog;
+  /** The Netra model list: media, effort, prices and context windows. */
+  private readonly netraModels: NetraModels;
   /** The last smol/default pair that got the "smol window is smaller" warning. */
   private compactWarned?: string;
 
@@ -165,38 +180,55 @@ export class Daemon {
     const guestApprove = (req: ApprovalRequest) => this.approvals.request({ ...req, origin: undefined });
 
     // The saved model goes to the engines of the saved provider only.
-    const sdk = { policy, approve: this.approvals.request, apiKey: o.keys.anthropic, timeZone, ...(provider === ALIBABA_ID ? {} : { model, effort }) };
+    const sdk = { policy, approve: this.approvals.request, apiKey: o.keys.anthropic, timeZone, ...(provider in DEFAULT_MODELS ? {} : { model, effort }) };
     const anthropic: EnginePair = {
       owner: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), registry: registry(ownerTools()), dynamic }),
       guest: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), approve: guestApprove, registry: new ToolRegistry(), builtinTools: GUEST_TOOLS }),
     };
-    const api = alibabaApi({ apiKey: alibabaKey(() => o.keys[ALIBABA_ID]) });
-    const zeta = (approve: ZetaEngineOptions["approve"], tools: (outputs: OutputStore) => ToolSpec[], withMemory: boolean) => {
+    const zeta = (
+      id: string,
+      api: OpenAiProvider,
+      spec: Pick<ZetaEngineOptions, "defaultModel" | "accepts" | "efforts">,
+      approve: ZetaEngineOptions["approve"],
+      tools: (outputs: OutputStore) => ToolSpec[],
+      withMemory: boolean,
+    ) => {
       const outputs = new OutputStore();
       return new ZetaEngine({
+        ...spec,
         provider: api,
         completer: api,
-        defaultModel: ALIBABA_DEFAULT_MODEL,
-        ...(provider === ALIBABA_ID ? { model, effort } : {}),
-        accepts: alibabaAccepts,
-        efforts: alibabaEfforts,
+        ...(provider === id ? { model, effort } : {}),
         timeZone,
         policy,
         outputs,
         approve,
         registry: registry(tools(outputs)),
         ...(withMemory ? { dynamic } : {}),
-        contextWindow: (m) => this.window(ALIBABA_ID, m),
+        contextWindow: (m) => this.window(id, m),
         sessionLimits: () => sessionLimits(this.config),
         compactor: () => this.compactor(),
         onCompact: (s, e) => o.log(`${s.origin ?? s.id} compaction (${e.why}): ${"report" in e ? compactReply(e.report) : `failed: ${e.error}`}`),
       });
     };
-    const alibaba: EnginePair = {
-      owner: zeta(this.approvals.request, (outputs) => [...ownerTools(), ...engineTools(outputs)], true),
-      guest: zeta(guestApprove, () => guestTools(), false),
+    const pair = (id: string, api: OpenAiProvider, spec: Pick<ZetaEngineOptions, "defaultModel" | "accepts" | "efforts">): EnginePair => ({
+      owner: zeta(id, api, spec, this.approvals.request, (outputs) => [...ownerTools(), ...engineTools(outputs)], true),
+      guest: zeta(id, api, spec, guestApprove, () => guestTools(), false),
+    });
+    this.netraModels = new NetraModels({ apiKey: netraKey(() => o.keys[NETRA_ID]) });
+    this.engines = {
+      anthropic,
+      [ALIBABA_ID]: pair(ALIBABA_ID, alibabaApi({ apiKey: alibabaKey(() => o.keys[ALIBABA_ID]) }), {
+        defaultModel: ALIBABA_DEFAULT_MODEL,
+        accepts: alibabaAccepts,
+        efforts: alibabaEfforts,
+      }),
+      [NETRA_ID]: pair(NETRA_ID, netraApi({ apiKey: netraKey(() => o.keys[NETRA_ID]), models: this.netraModels }), {
+        defaultModel: NETRA_DEFAULT_MODEL,
+        accepts: this.netraModels.accepts,
+        efforts: this.netraModels.efforts,
+      }),
     };
-    this.engines = { anthropic, [ALIBABA_ID]: alibaba };
 
     const cwd = (this.cwd = tg.cwd ?? homedir());
     this.manager = new SessionManager({
@@ -260,7 +292,9 @@ export class Daemon {
 
   /** The context window of a model; undefined model = the provider default. */
   private window(provider: string, model: string | undefined): number {
-    return contextWindow({ overrides: this.config.contextWindows, catalog: this.catalog, provider, model: model ?? DEFAULT_MODELS[provider] ?? "default" });
+    // models.dev does not have Netra: its own list gives the windows.
+    const catalog = { ...this.catalog, [NETRA_ID]: this.netraModels.catalog() };
+    return contextWindow({ overrides: this.config.contextWindows, catalog, provider, model: model ?? DEFAULT_MODELS[provider] ?? "default" });
   }
 
   /** The smol model, or the default model when the smol model's window is smaller (one log line per pair). */
@@ -296,6 +330,8 @@ export class Daemon {
     if (old.length) this.o.log(`media: removed ${old.length} old day folders`);
     // A slow fetch does not stop the start: until it is done, windows use the default size.
     if (!this.o.catalog) void loadCatalog().then((c) => (this.catalog = c));
+    // Effort, media and prices of Netra need its list; without a key Netra is not in use.
+    if (netraKey(() => this.o.keys[NETRA_ID])()) void this.netraModels.load().catch((e) => this.o.log(`netra: ${e instanceof Error ? e.message : String(e)}`));
     await this.telegram.start(this.manager.handle);
     this.manager.startIdleChecks();
     const tg = this.config.telegram!;

@@ -1,8 +1,8 @@
 import type { AccountInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentSdkEngine } from "@zeta/claude-agent";
-import { ALIBABA_ID, ALIBABA_KEY_ENV, ALIBABA_KEY_URL, ALIBABA_MODELS, ALIBABA_NAME } from "@zeta/openai";
+import { ALIBABA_ID, ALIBABA_KEY_ENV, ALIBABA_KEY_URL, ALIBABA_MODELS, ALIBABA_NAME, NETRA_ID, NETRA_KEY_ENV, NETRA_KEY_URL, NETRA_NAME, type NetraModels } from "@zeta/openai";
 
-// Model providers for /model. Anthropic runs on the Agent SDK engine; Alibaba on the Zeta engine.
+// Model providers for /model. Anthropic runs on the Agent SDK engine; Alibaba and Netra on the Zeta engine.
 
 import { EFFORTS, type Effort } from "@zeta/config";
 
@@ -134,6 +134,33 @@ export function alibabaProvider(o: { key: { value?: string }; checkKey(key: stri
         kind: "ready",
         auth,
         models: ALIBABA_MODELS.map((m) => ({ value: m.value, label: m.label, description: m.description, id: m.value, effort: m.effort })),
+      };
+    },
+
+    checkKey: (k) => o.checkKey(k),
+
+    setKey(k) {
+      o.key.value = k;
+    },
+  };
+}
+
+/** Netra. The model list comes from the API, at each load. The key is in a box, as for Alibaba. */
+export function netraProvider(o: { key: { value?: string }; models: NetraModels; checkKey(key: string): Promise<string | undefined> }): Provider {
+  return {
+    id: NETRA_ID,
+    name: NETRA_NAME,
+    keyEnv: NETRA_KEY_ENV,
+    keyUrl: NETRA_KEY_URL,
+
+    async load() {
+      const auth = process.env[NETRA_KEY_ENV] ? NETRA_KEY_ENV : o.key.value ? "stored key" : undefined;
+      if (!auth) return { kind: "no-key" };
+      const models = await o.models.load();
+      return {
+        kind: "ready",
+        auth,
+        models: models.map((m) => ({ value: m.id, label: m.name, description: m.description, id: m.id, effort: m.effort })),
       };
     },
 
