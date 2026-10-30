@@ -73,6 +73,12 @@ A skill is a folder with a `SKILL.md` (front matter + instructions) and optional
 
 The skills index is frozen per session (cache rule, 02).
 
+Implementation status (2026-10-30, `packages/skills`): levels 1 to 3. Owner decisions:
+
+- Folders: `~/.zeta/skills` and `<cwd>/.zeta/skills`. A project skill hides a global skill with the same name.
+- One `load_skill` tool for both engines (also the Agent SDK, not its own skills), under the Zeta policy engine. Owner sessions only.
+- All skills have trust `owner` for now, also project skills. The trust split for third-party skills (05) comes with an install command.
+
 ### Skill learning (procedural memory)
 
 After a successful task that took many steps, the memory writer can propose a new skill:

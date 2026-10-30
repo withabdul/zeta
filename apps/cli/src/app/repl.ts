@@ -10,6 +10,7 @@ import { paint } from "../ui/theme";
 import { welcomeLines } from "../ui/welcome";
 import { version } from "../../package.json";
 import type { App } from "./app";
+import { skillsSummary } from "../skills";
 import { duringTurn, runCommand } from "./commands";
 import { dim } from "./screen";
 
@@ -30,6 +31,8 @@ export function printWelcome(app: App) {
     // Piped output: one plain line, no screen.
     console.log(`zeta ${version} · ${engine.name} · model ${models.provider.id}/${engine.model ?? "default"} · mode ${session.mode} · ${session.cwd}`);
   }
+  // Project skills come from the folder, maybe from a repository of another person: the owner sees them first.
+  for (const line of skillsSummary(session.cwd)) console.log(line);
 }
 
 /** Reads lines until the owner exits. */

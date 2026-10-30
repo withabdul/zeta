@@ -24,6 +24,7 @@
         "@zeta/memory": "workspace:*",
         "@zeta/openai": "workspace:*",
         "@zeta/runner": "workspace:*",
+        "@zeta/skills": "workspace:*",
         "@zeta/tools": "workspace:*",
       },
     },
@@ -39,6 +40,7 @@
         "@zeta/openai": "workspace:*",
         "@zeta/runner": "workspace:*",
         "@zeta/scheduler": "workspace:*",
+        "@zeta/skills": "workspace:*",
         "@zeta/tools": "workspace:*",
       },
     },
@@ -102,6 +104,14 @@
     },
     "packages/scheduler": {
       "name": "@zeta/scheduler",
+      "version": "0.0.0",
+      "dependencies": {
+        "@zeta/core": "workspace:*",
+        "zod": "^4.6.7",
+      },
+    },
+    "packages/skills": {
+      "name": "@zeta/skills",
       "version": "0.0.0",
       "dependencies": {
         "@zeta/core": "workspace:*",
@@ -177,6 +187,8 @@
     "@zeta/runner": ["@zeta/runner@workspace:packages/runner"],
 
     "@zeta/scheduler": ["@zeta/scheduler@workspace:packages/scheduler"],
+
+    "@zeta/skills": ["@zeta/skills@workspace:packages/skills"],
 
     "@zeta/tools": ["@zeta/tools@workspace:packages/tools"],
 

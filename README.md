@@ -29,9 +29,10 @@ Full motivation: [docs/architectures/00-motivation.md](docs/architectures/00-mot
 | `packages/gateway` | `InboundEvent` and `ChannelAdapter` types, session manager (one turn at a time per chat, `/stop`, `/new`, `/status`, `/compact`, idle compaction), sessions in SQLite (`~/.zeta/gateway.db`), owner approvals with buttons and a timeout, yes/no questions to the sender, Telegram adapter (grammY, private chats and listed groups, topics, sender allowlist, photos, videos and documents) | 05, 06 |
 | `packages/scheduler` | Jobs in SQLite (`~/.zeta/scheduler.db`): cron (5 fields, owner's time zone) and follow-ups. Tools `schedule_task`, `list_scheduled`, `cancel_scheduled`. Heartbeat: code checks the sources, then one router call (smol model) only when there are records. Interrupt policy: quiet hours, max messages per hour, digest, mute per event type | 06 |
 | `packages/tools` | Glob tool that reads `.gitignore` also outside git repositories. `settings_get` / `settings_set`: the owner's time zone, the memory writer and the compaction limits in `~/.zeta/config.json` (a change needs approval). Tools of the Zeta engine: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
+| `packages/skills` | Skill folders with a `SKILL.md` in `~/.zeta/skills` and `<cwd>/.zeta/skills`. Skills index in the system prompt, frozen for each session. Tool `load_skill` | 07 |
 | `packages/runner` | Video frames with ffmpeg (`extractFrames`). PDF text with unpdf (`pdfText`). Shell runner for `Bash`: clean environment (no API keys), time limit, output limit. No sandbox in v1 | 05, 06 |
 | `packages/evals` | Placeholder | 08 |
-| `apps/cli` | Minimal REPL: `AgentSdkEngine` (Anthropic) or `ZetaEngine` (Alibaba), live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png`, `@clip.mp4` and `@report.pdf` attach an image, a video or a PDF), approvals in the terminal, cost per turn, `/memory` to read and change memory, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
+| `apps/cli` | Minimal REPL: `AgentSdkEngine` (Anthropic) or `ZetaEngine` (Alibaba), live hints for `/` commands and `@` files (`@file` attaches content after a policy check; `@photo.png`, `@clip.mp4` and `@report.pdf` attach an image, a video or a PDF), approvals in the terminal, cost per turn, `/memory` to read and change memory, `/skills` to list the skills, model roles (default, smol) in `/model`, `zeta setup` (onboarding, also per section), `zeta daemon` (starts the daemon), Alt+Backspace / Ctrl+Backspace delete a word, multiline input | 02, 04, 05, 06 |
 | `apps/daemon` | Telegram daemon: owner chats in assistant mode with memory; allowed senders in chat mode without file, shell or memory tools. Scheduler: jobs run in background sessions, results go to the owner's chat; owner commands `/jobs`, `/mute`, `/unmute`. Starts with `zeta daemon` | 01, 06 |
 
 ## Commands
@@ -69,6 +70,39 @@ Enter sends the message. These keys add a new line:
   ```
 
 A paste with new lines stays in the input and sends nothing: the terminal must support bracketed paste (Windows Terminal, most Linux and macOS terminals). Up and Down move between the lines; at the first or the last line, they go through the history. Home, End, Ctrl+A, Ctrl+E and Ctrl+U work on the line of the cursor.
+
+### Skills
+
+A skill is a folder with a `SKILL.md`: front matter with `description` (and an optional `name`), then the instructions. The folder can also have reference files and scripts.
+
+```markdown
+---
+name: weekly-report
+description: Write the weekly report from the notes in ~/notes. Use when the owner asks for the weekly report.
+---
+
+1. Read the notes of this week ...
+```
+
+- Folders: `~/.zeta/skills/<name>/` (global) and `<cwd>/.zeta/skills/<name>/` (project). A project skill hides a global skill with the same name.
+- The name is the front matter `name`, else the folder name: lowercase letters, digits and `-`, at most 64 characters. A folder without `description` is skipped.
+- The system prompt has one line for each skill (name and description, cut at 250 characters). The model calls `load_skill(name)` to get the instructions, the folder path and its file list. Scripts run through `Bash` with the normal policy.
+- The list is read at the first turn of a session and stays the same for that session (prompt cache). A new or changed skill is in the next session (`/new`). `load_skill` reads the current file.
+- `/skills` in the CLI (or `zeta skills`) lists the skills and the folders that were skipped. The start screen names the skills of the project folder.
+- All skills have owner trust now: read the skills in a repository of another person before you use Zeta there. Allowed senders in Telegram do not get skills.
+
+Copy skills from another agent folder (default `~/.agents/skills`) into `~/.zeta/skills`:
+
+```sh
+zeta skills sync                        # checklist: Space selects, a selects all or none, Enter copies
+zeta skills sync find-docs skill-creator   # only these skills, no checklist
+zeta skills sync --all                  # all skills
+zeta skills sync --from ~/.claude/skills   # another source folder
+```
+
+- The sync copies the folders (not links) and keeps a hash of each copy in `~/.zeta/skills/.sync.json`.
+- Next sync: a skill whose source changed shows "update" (selected in the checklist). If you changed the copy too, Zeta asks before it replaces the copy; without a terminal it keeps your change. A copy that you changed while the source did not change stays.
+- A folder in `~/.zeta/skills` that a sync did not make is never changed. A skill removed from the source keeps its copy; the sync names it.
 
 ### Setup
 

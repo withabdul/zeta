@@ -29,9 +29,10 @@ Motivasi lengkap (dalam bahasa Inggris): [docs/architectures/00-motivation.md](d
 | `packages/gateway` | Tipe `InboundEvent` dan `ChannelAdapter`, *session manager* (satu giliran sekaligus per obrolan, `/stop`, `/new`, `/status`, `/compact`, *compaction* saat idle), sesi di SQLite (`~/.zeta/gateway.db`), persetujuan pemilik dengan tombol dan batas waktu, pertanyaan ya/tidak ke pengirim, adaptor Telegram (grammY, obrolan pribadi dan grup yang terdaftar, *topic*, daftar pengirim yang diizinkan, foto, video, dan dokumen) | 05, 06 |
 | `packages/scheduler` | Job di SQLite (`~/.zeta/scheduler.db`): cron (5 field, zona waktu pemilik) dan *follow-up*. Tool `schedule_task`, `list_scheduled`, `cancel_scheduled`. *Heartbeat*: kode memeriksa sumber dulu, lalu satu panggilan *router* (model smol) hanya jika ada catatan. *Interrupt policy*: jam tenang, batas pesan per jam, *digest*, dan *mute* per tipe event | 06 |
 | `packages/tools` | Tool Glob yang membaca `.gitignore`, juga di luar repositori git. `settings_get` / `settings_set`: zona waktu pemilik, *memory writer*, dan batas *compaction* di `~/.zeta/config.json` (perubahan butuh persetujuan). *Tool* untuk Zeta *engine*: `Read`, `Write`, `Edit`, `Grep`, `Bash`, `WebFetch`, `read_output` | 02 |
+| `packages/skills` | Folder *skill* dengan `SKILL.md` di `~/.zeta/skills` dan `<cwd>/.zeta/skills`. Indeks *skill* di *system prompt*, tetap sama selama satu sesi. Tool `load_skill` | 07 |
 | `packages/runner` | Frame video dengan ffmpeg (`extractFrames`). Teks PDF dengan unpdf (`pdfText`). *Shell runner* untuk `Bash`: *environment* bersih (tanpa API key), batas waktu, batas keluaran. Tanpa *sandbox* pada versi 1 | 05, 06 |
 | `packages/evals` | Belum diisi | 08 |
-| `apps/cli` | REPL sederhana: `AgentSdkEngine` (Anthropic) atau `ZetaEngine` (Alibaba), saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png`, `@klip.mp4`, dan `@laporan.pdf` melampirkan gambar, video, atau PDF), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata, input multibaris | 02, 04, 05, 06 |
+| `apps/cli` | REPL sederhana: `AgentSdkEngine` (Anthropic) atau `ZetaEngine` (Alibaba), saran langsung untuk perintah `/` dan berkas `@` (`@file` melampirkan isi berkas setelah lolos pemeriksaan kebijakan; `@foto.png`, `@klip.mp4`, dan `@laporan.pdf` melampirkan gambar, video, atau PDF), persetujuan di terminal, biaya per giliran, `/memory` untuk membaca dan mengubah memori, `/skills` untuk melihat daftar *skill*, serta peran model (default, smol) di `/model`, `zeta setup` (*onboarding*, bisa per bagian), `zeta daemon` (menjalankan *daemon*), Alt+Backspace / Ctrl+Backspace menghapus satu kata, input multibaris | 02, 04, 05, 06 |
 | `apps/daemon` | *Daemon* Telegram: obrolan pemilik memakai mode assistant dengan memori; pengirim yang diizinkan memakai mode chat tanpa *tool* berkas, *shell*, atau memori. *Scheduler*: job berjalan di sesi *background*, hasilnya dikirim ke obrolan pemilik; perintah pemilik `/jobs`, `/mute`, `/unmute`. Dijalankan dengan `zeta daemon` | 01, 06 |
 
 ## Perintah
@@ -69,6 +70,39 @@ Enter mengirim pesan. Tombol berikut menambah baris baru:
   ```
 
 Teks yang di-*paste* dengan beberapa baris tetap di input dan tidak terkirim: terminal harus mendukung *bracketed paste* (Windows Terminal, sebagian besar terminal Linux dan macOS). Panah atas dan bawah berpindah antarbaris; di baris pertama atau terakhir, keduanya menelusuri riwayat. Home, End, Ctrl+A, Ctrl+E, dan Ctrl+U bekerja pada baris tempat kursor berada.
+
+### *Skill*
+
+*Skill* adalah folder dengan `SKILL.md`: *front matter* berisi `description` (dan `name` opsional), lalu instruksinya. Folder itu juga boleh berisi berkas referensi dan *script*.
+
+```markdown
+---
+name: weekly-report
+description: Write the weekly report from the notes in ~/notes. Use when the owner asks for the weekly report.
+---
+
+1. Read the notes of this week ...
+```
+
+- Folder: `~/.zeta/skills/<nama>/` (global) dan `<cwd>/.zeta/skills/<nama>/` (proyek). *Skill* proyek menutupi *skill* global yang namanya sama.
+- Nama diambil dari `name` di *front matter*, atau dari nama folder: huruf kecil, angka, dan `-`, maksimal 64 karakter. Folder tanpa `description` dilewati.
+- *System prompt* berisi satu baris per *skill* (nama dan deskripsi, dipotong di 250 karakter). Model memanggil `load_skill(name)` untuk mendapat instruksi, path folder, dan daftar berkasnya. *Script* dijalankan lewat `Bash` dengan kebijakan biasa.
+- Daftar dibaca di giliran pertama sesi dan tetap sama selama sesi itu (*prompt cache*). *Skill* baru atau yang diubah baru berlaku di sesi berikutnya (`/new`). `load_skill` membaca berkas yang terbaru.
+- `/skills` di CLI (atau `zeta skills`) menampilkan daftar *skill* dan folder yang dilewati. Layar awal menyebut *skill* dari folder proyek.
+- Untuk sekarang semua *skill* dianggap milik pemilik: baca dulu *skill* di repositori milik orang lain sebelum memakai Zeta di sana. Pengirim yang diizinkan di Telegram tidak mendapat *skill*.
+
+Salin *skill* dari folder *agent* lain (bawaan `~/.agents/skills`) ke `~/.zeta/skills`:
+
+```sh
+zeta skills sync                        # checklist: Space memilih, a memilih semua atau tidak sama sekali, Enter menyalin
+zeta skills sync find-docs skill-creator   # hanya skill ini, tanpa checklist
+zeta skills sync --all                  # semua skill
+zeta skills sync --from ~/.claude/skills   # folder sumber lain
+```
+
+- *Sync* menyalin folder (bukan *link*) dan menyimpan *hash* tiap salinan di `~/.zeta/skills/.sync.json`.
+- *Sync* berikutnya: *skill* yang sumbernya berubah tampil sebagai "update" (sudah terpilih di *checklist*). Jika kamu juga mengubah salinannya, Zeta bertanya dulu sebelum menimpa; tanpa terminal, perubahanmu dipertahankan. Salinan yang kamu ubah sementara sumbernya tidak berubah tetap seperti itu.
+- Folder di `~/.zeta/skills` yang tidak dibuat oleh *sync* tidak pernah diubah. *Skill* yang dihapus dari sumber tetap punya salinan; *sync* menyebutkannya.
 
 ### *Setup*
 

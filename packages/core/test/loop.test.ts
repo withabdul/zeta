@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as z from "zod";
 import {
+  corePrompt,
   FakeCompleter,
   FakeProvider,
   OutputStore,
@@ -233,6 +234,17 @@ describe("ZetaEngine", () => {
     expect(e.accepts.image).toBe(true);
     await e.complete({ system: "s", prompt: "p", schema: {} });
     expect(completer.requests[0]!.model).toBe("base");
+  });
+
+  test("the skills part goes after the core prompt and stays the same for the session", async () => {
+    const { deps, provider, session } = setup([{ text: "a" }, { text: "b" }]);
+    const { model: _m, system: _s, accepts: _a, ...rest } = deps;
+    let n = 0;
+    const e = new ZetaEngine({ ...rest, defaultModel: "base", skills: () => `\n\n# Skills\n- v${++n}` });
+    await e.runTurn(session, { text: "1" });
+    await e.runTurn(session, { text: "2" });
+    expect(provider.requests.map((r) => r.prefix.system)).toEqual([`${corePrompt()}\n\n# Skills\n- v1`, `${corePrompt()}\n\n# Skills\n- v1`]);
+    expect(session.skills).toBe("\n\n# Skills\n- v1");
   });
 
   test("the step limit is read at each turn", async () => {

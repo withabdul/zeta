@@ -17,6 +17,7 @@ export type Command =
   | { kind: "memory"; action: "review" | "export" | "import" | "help" }
   | { kind: "new" }
   | { kind: "compact" }
+  | { kind: "skills" }
   | { kind: "cost" }
   | { kind: "help" }
   | { kind: "exit" }
@@ -48,6 +49,7 @@ export function parseCommand(line: string): Command {
       return parseMemory(text.slice(1 + name.length).trim());
     case "new":
     case "compact":
+    case "skills":
     case "cost":
     case "help":
     case "exit":
