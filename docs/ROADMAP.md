@@ -1,6 +1,6 @@
 # Zeta Roadmap
 
-Status date: 2026-10-28. Design: [architectures/](architectures/README.md).
+Status date: 2026-10-30. Design: [architectures/](architectures/README.md).
 
 ## Done
 
@@ -44,6 +44,12 @@ Status date: 2026-10-28. Design: [architectures/](architectures/README.md).
   - PDF: native + text. The Agent SDK engine gets a PDF of up to 100 pages as a `document` block; the Zeta engine and longer PDFs get the text (`pdfText`, unpdf in `@zeta/runner`). A scan or another binary format: a note.
   - Text and code files go into the text. Cut at 500 lines / 100k characters; the note names the file with the full text for `Read`. Shared helpers `cutText` and `isBinary` in core (also for CLI `@file`).
   - Documents of allowed senders: `<untrusted>` blocks, text only, and the session enters guarded mode (`prepareTurn` in the daemon). Owner documents are owner content.
+- Skills loader, item 4 step 2 (owner decision 2026-10-30; README "Skills", 07 "Implementation status"):
+  - `packages/skills`: skill folders with a `SKILL.md` (front matter `name`, `description`) in `~/.zeta/skills` and `<cwd>/.zeta/skills`. A project skill hides a global skill with the same name.
+  - Index (name + description, cut at 250 characters) after the core prompt. Read at the first turn and kept in `Session.skills` for the session. Engine option `skills` in `ZetaEngine` and `AgentSdkEngine`.
+  - Tool `load_skill(name)` for both engines (not the native skills of the Agent SDK): body, folder path and file list. Owner sessions only; allowed senders get no skills.
+  - All skills have owner trust for now (owner decision), also project skills. CLI: `/skills` and `zeta skills`, and the start screen names the project skills.
+  - `zeta skills sync [name...] [--all] [--from <dir>]` (owner decision 2026-10-30): copies skills from `~/.agents/skills` into `~/.zeta/skills`. Checklist for a cherry-pick, or names. Copy, not link. `.sync.json` keeps a hash of each copy: source changed = update; copy changed by the owner = ask before overwrite (no terminal: keep); a folder not made by a sync is never changed; a skill removed from the source keeps its copy (a note).
 
 ## Next
 
@@ -137,9 +143,9 @@ Step 1: `/journey` for memory (no model call):
 - List of items: subject or episode title, kind, date.
 - Stats: totals, busiest day.
 
-Step 2: skills loader (07):
-- Skill folders with `SKILL.md` in `~/.zeta/skills/`. Index (name + one line) in the cached prefix, frozen for each session.
-- Tool `load_skill(name)`. Third-party skills are `untrusted` (05).
+Step 2 (done, see Done): skills loader (07). Open:
+- Third-party skills are `untrusted` (05): an install command (`/skills install`) that shows the files and scripts and marks the skill. Their scripts run only with owner approval for each run.
+- `/skills` in Telegram.
 
 Step 3: skill learning (07):
 - After a successful task with many steps, the memory writer (smol model) makes a draft `SKILL.md` from the session history. No turn traces yet (item 7).

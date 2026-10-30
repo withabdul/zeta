@@ -20,6 +20,11 @@ export class Session {
   lastActive = Date.now();
   /** Time of the last compaction (ms). 0 = never. */
   compactedAt = 0;
+  /**
+   * The skills part of the system prompt (07). The engine sets it at the first turn and keeps it for the session,
+   * so the cached prefix does not change. Undefined = not set yet. Not stored.
+   */
+  skills?: string;
 
   constructor(
     readonly id: string,

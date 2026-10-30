@@ -8,6 +8,7 @@ import { readLine } from "../input/editor";
 import { isEffort } from "../providers/providers";
 import { MEMORY_USAGE, parseCommand, type Command } from "../ui/format";
 import { paint } from "../ui/theme";
+import { skillsLines } from "../skills";
 import { openModelPicker } from "../views/model-picker";
 import type { App } from "./app";
 import { dim, err, info } from "./screen";
@@ -155,6 +156,8 @@ export async function runCommand(app: App, cmd: Exclude<Command, { kind: "prompt
       return console.log(costLine(app));
     case "memory":
       return memoryCommand(app, cmd);
+    case "skills":
+      return console.log(skillsLines(app.session.cwd).join("\n"));
     case "new":
       app.session = app.newSession(app.session.mode);
       app.totalUsd = 0;

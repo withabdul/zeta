@@ -16,6 +16,7 @@
     "@zeta/openai": "workspace:*",
     "@zeta/runner": "workspace:*",
     "@zeta/scheduler": "workspace:*",
+    "@zeta/skills": "workspace:*",
     "@zeta/tools": "workspace:*"
   }
 }

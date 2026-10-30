@@ -98,6 +98,45 @@ function interact<T>(view: (room: number) => string[], onKey: (str: string | und
 
 const done = (question: string, value: string) => `${paint("✓", "ok")} ${question}  ${paint(value, "accent")}`;
 
+/**
+ * A list where the owner selects zero or more options (example: `zeta skills sync`). selected: the options
+ * that start selected. A long list scrolls in the terminal height.
+ */
+export function checklist<T>(question: string, options: Option<T>[], selected: boolean[] = []): Promise<T[]> {
+  const on = options.map((_, i) => selected[i] ?? false);
+  let at = 0;
+  let top = 0;
+  const view = (room: number) => {
+    const height = Math.max(5, (process.stdout.rows || 24) - 4);
+    top = Math.min(Math.max(top, at - height + 1), at);
+    const shown = options.slice(top, top + height);
+    const count = on.filter(Boolean).length;
+    return [
+      `${paint("?", "accent")} ${paint(clip(question, room - 2), "bold")}`,
+      ...shown.map((o, j) => {
+        const i = top + j;
+        const box = on[i] ? paint("◉", "ok") : "○";
+        const label = clip(o.label, room - 6);
+        const hint = o.hint ? clip(`  ${o.hint}`, Math.max(0, room - 6 - label.length)) : "";
+        return `${i === at ? paint("▸", "accent") : " "} ${box} ${i === at ? paint(label, "selDim") : label}${paint(hint, "muted")}`;
+      }),
+      paint(`  ${count} of ${options.length} · ↑/↓ move · Space select · a all/none · Enter done · Ctrl+C cancel`, "muted"),
+    ];
+  };
+  return interact<T[]>(view, (_str, key) => {
+    const n = options.length;
+    if (key.name === "up" || key.name === "k") at = (at - 1 + n) % n;
+    else if (key.name === "down" || key.name === "j") at = (at + 1) % n;
+    else if (key.name === "space" || key.sequence === " ") on[at] = !on[at];
+    else if (key.name === "a") on.fill(!on.every(Boolean));
+    else if (key.name === "return" || key.name === "enter") {
+      const chosen = options.filter((_, i) => on[i]);
+      return { done: chosen.map((o) => o.value), summary: done(question, chosen.length ? chosen.map((o) => o.label).join(", ") : "(none)") };
+    }
+    return undefined;
+  });
+}
+
 export function terminalPrompter(): Prompter {
   return {
     say(text, tone = "info") {

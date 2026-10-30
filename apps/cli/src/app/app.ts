@@ -15,6 +15,7 @@ import {
   netraProvider as netraApi,
   type OpenAiProvider,
 } from "@zeta/openai";
+import { loadSkillTool, skillsIndex } from "@zeta/skills";
 import { engineTools, globTool, settingsTools } from "@zeta/tools";
 import {
   compactRole,
@@ -54,7 +55,7 @@ export class App {
   readonly tools = new ToolLog();
   readonly screen = new Screen(this.tools);
   readonly memory = new MemoryStore(MEMORY_PATH);
-  readonly registry = [globTool, ...memoryTools(this.memory), ...settingsTools()].reduce((r, t) => r.register(t), new ToolRegistry());
+  readonly registry = [globTool, ...memoryTools(this.memory), ...settingsTools(), loadSkillTool()].reduce((r, t) => r.register(t), new ToolRegistry());
   readonly policy = new PolicyEngine();
   /** Anthropic: the Agent SDK runs Read, Bash and the other built-in tools itself. */
   readonly sdk: AgentSdkEngine;
@@ -133,6 +134,7 @@ export class App {
       maxSteps: () => turnMaxSteps(this.sessionConfig),
       steer: this.inbox.takeSteer,
       dynamic,
+      skills: skillsIndex,
       onMessage: (msg) => show(this.tools.add(msg)),
     });
     const alibabaKeyBox: { value?: string } = { value: keys[ALIBABA_ID] };
@@ -150,13 +152,14 @@ export class App {
         completer: api,
         model: providerId === id ? model : undefined,
         timeZone,
-        // Both engines have Glob, memory and settings; the Agent SDK has its own Read, Bash and the others.
-        registry: [globTool, ...memoryTools(this.memory), ...settingsTools(), ...engineTools(outputs)].reduce((r, t) => r.register(t), new ToolRegistry()),
+        // Both engines have Glob, memory, settings and skills; the Agent SDK has its own Read, Bash and the others.
+        registry: [globTool, ...memoryTools(this.memory), ...settingsTools(), loadSkillTool(), ...engineTools(outputs)].reduce((r, t) => r.register(t), new ToolRegistry()),
         policy: this.policy,
         outputs,
         approve: this.screen.approve,
         steer: this.inbox.takeSteer,
         dynamic,
+        skills: skillsIndex,
         onEvent: (e) => show(this.tools.record(e)),
         contextWindow: (m) => this.window(id, m),
         sessionLimits: () => sessionLimits(this.sessionConfig),

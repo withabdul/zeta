@@ -6,6 +6,7 @@ import type { Mode } from "@zeta/core";
 import { App } from "./app/app";
 import { printWelcome, runRepl } from "./app/repl";
 import { SERVICE_ACTIONS, serviceCommand, type ServiceAction } from "./service";
+import { skillsLines, syncCommand } from "./skills";
 import { SECTION_ALIASES, SECTION_INFO, SECTIONS, type SetupSection } from "./setup/flow";
 import { setupCommand } from "./setup/run";
 import { MODES } from "./ui/format";
@@ -15,6 +16,7 @@ import { syncTerminalOutput } from "./ui/term";
 // `zeta daemon` runs the Telegram daemon. `zeta setup [--full | --minimal | <section>...]` asks for the settings; the first launch without ~/.zeta/config.json offers it.
 // `zeta daemon --supervise` starts the daemon again after an exit (log in ~/.zeta/logs/daemon.log).
 // `zeta service install | uninstall | status | logs` runs the daemon as a systemd service (Linux) or at login (Windows).
+// `zeta skills [list]` lists the skills; `zeta skills sync [name...] [--all] [--from <dir>]` copies skills from ~/.agents/skills.
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -25,6 +27,8 @@ const { values, positionals } = parseArgs({
     full: { type: "boolean", default: false },
     minimal: { type: "boolean", default: false },
     supervise: { type: "boolean", default: false },
+    all: { type: "boolean", default: false },
+    from: { type: "string" },
   },
 });
 
@@ -33,9 +37,26 @@ if (!MODES.includes(values.mode as Mode)) {
   process.exit(1);
 }
 const [command, ...names] = positionals;
-if (command !== undefined && command !== "setup" && command !== "daemon" && command !== "service") {
-  console.error(`unknown command: ${command}. Commands: setup, daemon, service`);
+if (command !== undefined && command !== "setup" && command !== "daemon" && command !== "service" && command !== "skills") {
+  console.error(`unknown command: ${command}. Commands: setup, daemon, service, skills`);
   process.exit(1);
+}
+if ((values.all || values.from !== undefined) && command !== "skills") {
+  console.error("--all and --from are options of zeta skills sync");
+  process.exit(1);
+}
+if (command === "skills") {
+  const [action = "list", ...rest] = names;
+  if (action === "list" && !rest.length && !values.all && values.from === undefined) {
+    console.log(skillsLines(values.cwd).join("\n"));
+    process.exit(0);
+  }
+  if (action !== "sync" || (values.all && rest.length)) {
+    console.error("usage: zeta skills [list]\n       zeta skills sync [name...] [--all] [--from <dir>]   (default --from ~/.agents/skills)");
+    process.exit(1);
+  }
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  process.exit(await syncCommand({ names: rest, all: values.all, from: values.from, interactive }));
 }
 if (command === "service") {
   const [action, ...rest] = names;

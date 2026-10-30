@@ -72,6 +72,7 @@ import {
   netraProvider as netraApi,
   type OpenAiProvider,
 } from "@zeta/openai";
+import { loadSkillTool, skillsIndex } from "@zeta/skills";
 import { engineTools, globTool, guestTools, settingsTools } from "@zeta/tools";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -170,13 +171,13 @@ export class Daemon {
 
     const { provider, model, effort } = savedRole(o.config, "default");
     const policy = new PolicyEngine();
-    const ownerTools = () => [globTool, ...memoryTools(this.memory), ...schedulerTools(this.jobs), ...settingsTools(o.configPath ?? CONFIG_PATH)];
+    const ownerTools = () => [globTool, ...memoryTools(this.memory), ...schedulerTools(this.jobs), ...settingsTools(o.configPath ?? CONFIG_PATH), loadSkillTool()];
     const registry = (tools: ToolSpec[]) => tools.reduce((r, t) => r.register(t), new ToolRegistry());
     const dynamic = (_s: Session, userText: string) => {
       const block = memoryBlock(this.memory, userText);
       return block ? [block] : [];
     };
-    // Allowed senders do not see the owner's memory and cannot use file or shell tools.
+    // Allowed senders do not see the owner's memory or skills and cannot use file or shell tools.
     // Approvals of their sessions go to the owner's private chat, not to the guest's chat.
     const guestApprove = (req: ApprovalRequest) => this.approvals.request({ ...req, origin: undefined });
 
@@ -185,7 +186,7 @@ export class Daemon {
     const maxSteps = () => turnMaxSteps(this.config);
     const sdk = { policy, approve: this.approvals.request, apiKey: o.keys.anthropic, timeZone, maxSteps, ...(provider in DEFAULT_MODELS ? {} : { model, effort }) };
     const anthropic: EnginePair = {
-      owner: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), registry: registry(ownerTools()), dynamic }),
+      owner: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), registry: registry(ownerTools()), dynamic, skills: skillsIndex }),
       guest: new AgentSdkEngine({ ...sdk, outputs: new OutputStore(), approve: guestApprove, registry: new ToolRegistry(), builtinTools: GUEST_TOOLS }),
     };
     const zeta = (
@@ -194,7 +195,7 @@ export class Daemon {
       spec: Pick<ZetaEngineOptions, "defaultModel" | "accepts" | "efforts">,
       approve: ZetaEngineOptions["approve"],
       tools: (outputs: OutputStore) => ToolSpec[],
-      withMemory: boolean,
+      owner: boolean,
     ) => {
       const outputs = new OutputStore();
       return new ZetaEngine({
@@ -207,7 +208,7 @@ export class Daemon {
         outputs,
         approve,
         registry: registry(tools(outputs)),
-        ...(withMemory ? { dynamic } : {}),
+        ...(owner ? { dynamic, skills: skillsIndex } : {}),
         contextWindow: (m) => this.window(id, m),
         sessionLimits: () => sessionLimits(this.config),
         maxSteps,

@@ -32,6 +32,8 @@ export interface ZetaEngineOptions extends Omit<LoopDeps, "model" | "effort" | "
   timeZone?: string;
   /** Replaces the core prompt. */
   system?: string;
+  /** The skills part of the system prompt for a working directory (07). Read once for each session. Undefined = no skills. */
+  skills?: (cwd: string) => string;
   /** The media that a model reads. Undefined = none. */
   accepts?: (model: string) => MediaSupport;
   /** The effort levels of a model. Undefined or empty = the model has none, so no effort is sent. */
@@ -67,6 +69,13 @@ export type CompactEvent = { why: CompactWhy } & ({ report: CompactReport } | { 
 const DEFAULT_LIMITS: SessionLimits = { compactPercent: 70, idleHours: 6 };
 
 const NO_MEDIA: MediaSupport = { image: false, video: false };
+
+/** The skills part of the system prompt of a session: read at its first turn, then the same text (cache rule, 02). */
+export function sessionSkills(s: Session, skills: ((cwd: string) => string) | undefined): string {
+  if (!skills) return "";
+  s.skills ??= skills(s.cwd);
+  return s.skills;
+}
 
 export class ZetaEngine implements Engine, Completer {
   readonly name = "zeta";
@@ -149,7 +158,7 @@ export class ZetaEngine implements Engine, Completer {
       ...this.o,
       model: this.modelId,
       effort: this.effortFor(this.modelId, this.effort),
-      system: this.o.system ?? corePrompt(),
+      system: (this.o.system ?? corePrompt()) + sessionSkills(s, this.o.skills),
       accepts: this.accepts,
       limits: this.o.limits ?? limitsFor(s.mode, this.o.maxSteps?.()),
       // The <context> block first, then the other blocks (memory). Only the request gets them.

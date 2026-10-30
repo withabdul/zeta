@@ -11,6 +11,7 @@ import {
 import {
   limitsFor,
   PDF_MIME,
+  sessionSkills,
   STEER_NOTE,
   type ApprovalRequest,
   type CompleteRequest,
@@ -50,6 +51,8 @@ export interface AgentSdkEngineOptions {
   timeZone?: string;
   /** Replaces CORE_PROMPT. */
   systemPrompt?: string;
+  /** The skills part of the system prompt for a working directory (07). Read once for each session. Undefined = no skills. */
+  skills?: (cwd: string) => string;
   builtinTools?: string[];
   limits?: Limits;
   /** Model calls per turn, read before each turn (the config can change). Undefined = MAX_STEPS. `limits` wins. */
@@ -239,7 +242,7 @@ export class AgentSdkEngine implements Engine, Completer {
       },
       maxTurns: limits.maxSteps,
       maxBudgetUsd: limits.maxCostUsd,
-      systemPrompt: this.o.systemPrompt ?? CORE_PROMPT,
+      systemPrompt: (this.o.systemPrompt ?? CORE_PROMPT) + sessionSkills(s, this.o.skills),
       env: childEnv(this.apiKey),
       abortController: abort,
     };

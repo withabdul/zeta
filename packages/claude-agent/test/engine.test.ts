@@ -130,6 +130,22 @@ describe("AgentSdkEngine", () => {
     expect(calls[1]!.prompt).toEndWith("</context>\n\n<memory>\nprofile.name: Abdul\n</memory>\n\nhi");
   });
 
+  test("the skills part goes after the Zeta prompt and stays the same for the session", async () => {
+    const calls: { options: { systemPrompt: unknown } }[] = [];
+    const queryFn = ((args: (typeof calls)[number]) => {
+      calls.push(args);
+      return fakeQuery([{ type: "result", subtype: "success", result: "ok", num_turns: 1, total_cost_usd: 0, session_id: "abc" }])(args as never);
+    }) as unknown as typeof query;
+    let n = 0;
+    const skills = () => `\n\n# Skills\n- v${++n}`;
+    const e = new AgentSdkEngine({ registry, policy: allowAll, outputs: new OutputStore(), approve: async () => false, queryFn, skills });
+    const s = new Session("s1", "assistant", process.cwd());
+    await e.runTurn(s, { text: "a" });
+    await e.runTurn(s, { text: "b" });
+    await e.runTurn(new Session("s2", "assistant", process.cwd()), { text: "c" });
+    expect(calls.map((c) => c.options.systemPrompt)).toEqual([`${CORE_PROMPT}\n\n# Skills\n- v1`, `${CORE_PROMPT}\n\n# Skills\n- v1`, `${CORE_PROMPT}\n\n# Skills\n- v2`]);
+  });
+
   test("images go as one streaming-input message with base64 blocks; history keeps the media", async () => {
     const dir = mkdtempSync(join(tmpdir(), "zeta-img-"));
     try {
